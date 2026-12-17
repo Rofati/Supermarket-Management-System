@@ -1,0 +1,44 @@
+
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+
+<h1>Confirm Purchase Receipt</h1>
+
+<p>Purchase reference: <strong>{{ purchase.reference }}</strong></p>
+<p>Supplier: {{ purchase.supplier }}</p>
+
+<h2>Items to receive</h2>
+
+<table>
+    <thead>
+        <tr>
+            <th>Product</th>
+            <th>Quantity</th>
+            <th>Unit cost</th>
+        </tr>
+    </thead>
+
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td>{{ item.product.name }}</td>
+            <td>{{ item.quantity }}</td>
+            <td>{{ item.unit_cost }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<form method="post">
+    {% csrf_token %}
+    <button type="submit" class="default">
+        Confirm and Update Stock
+    </button>
+
+    <a href="{% url 'admin:purchasing_purchase_changelist' %}">
+        Cancel
+    </a>
+</form>
+
+{% endblock %}
