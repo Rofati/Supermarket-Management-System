@@ -1,15 +1,15 @@
-
 import requests
+from decimal import Decimal, InvalidOperation
 
 from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QPushButton, QLineEdit,
     QVBoxLayout, QHBoxLayout, QTableWidget,
     QTableWidgetItem, QHeaderView, QMessageBox,
-    QDoubleSpinBox, QDialog, QComboBox,
+    QDialog, QComboBox,
     QFormLayout, QDialogButtonBox, QAbstractItemView
 )
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, QSize
+from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QIcon
 
 
 API_URL = "http://127.0.0.1:8000/api/auth/pos/"
@@ -37,6 +37,7 @@ class POSPage(QWidget):
         self.starting_sale = False
         self.processing_product = False
         self.processing_checkout = False
+        self.product_image_cache = {}
 
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
@@ -195,7 +196,7 @@ class POSPage(QWidget):
                 color: #94A3B8;
             }
 
-            QDoubleSpinBox, QComboBox {
+            QComboBox {
                 background: #F8FAFC;
                 border: 1px solid #CBD5E1;
                 border-radius: 6px;
@@ -323,6 +324,10 @@ class POSPage(QWidget):
         content = QHBoxLayout()
         content.setSpacing(15)
 
+        # -------------------------------------------------
+        # LEFT PANEL - PRODUCT SEARCH
+        # -------------------------------------------------
+
         left = QFrame()
         left.setObjectName("panel")
 
@@ -334,8 +339,8 @@ class POSPage(QWidget):
         search_title.setObjectName("section_title")
 
         search_subtitle = QLabel(
-            "Scan a barcode or type a product name. "
-            "Select a result to add it to this sale."
+            "Scan a barcode or search by product name. "
+            "Click a matching product to add it to the sale."
         )
         search_subtitle.setObjectName("muted")
         search_subtitle.setWordWrap(True)
@@ -367,19 +372,43 @@ class POSPage(QWidget):
 
         results_header = QLabel("Matching Products")
         results_header.setObjectName("section_title")
-
         left_layout.addWidget(results_header)
 
-        self.product_results = QTableWidget(0, 4)
+        self.product_results = QTableWidget()
+        self.product_results.setColumnCount(5)
+
         self.product_results.setHorizontalHeaderLabels([
-            "Product", "Barcode", "Price", "Stock"
+            "Image", "Product", "Barcode", "Price", "Stock"
         ])
 
         self.product_results.horizontalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
+            0, QHeaderView.ResizeMode.Fixed
         )
 
-        self.product_results.setMaximumHeight(185)
+        self.product_results.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.Stretch
+        )
+
+        self.product_results.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.Fixed
+        )
+
+        self.product_results.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.Fixed
+        )
+
+        self.product_results.horizontalHeader().setSectionResizeMode(
+            4, QHeaderView.ResizeMode.Fixed
+        )
+
+        self.product_results.setColumnWidth(0, 100)
+        self.product_results.setColumnWidth(2, 135)
+        self.product_results.setColumnWidth(3, 100)
+        self.product_results.setColumnWidth(4, 70)
+
+        self.product_results.setIconSize(QSize(85, 85))
+
+        self.product_results.verticalHeader().setVisible(False)
 
         self.product_results.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
@@ -393,24 +422,28 @@ class POSPage(QWidget):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
 
-        self.product_results.verticalHeader().setVisible(False)
-        self.product_results.cellClicked.connect(self.add_selected_product)
+        self.product_results.setAlternatingRowColors(True)
+        self.product_results.setMaximumHeight(340)
+
+        # Clicking any product row adds it directly to the sale.
+        self.product_results.cellClicked.connect(
+            self.add_product_from_row
+        )
 
         left_layout.addWidget(self.product_results)
 
-        add_row = QHBoxLayout()
+        content.addWidget(left, 3)
 
-        self.add_product_button = QPushButton(
-            "🛒  Add Selected Product"
-        )
-        self.add_product_button.setObjectName("secondary")
-        self.add_product_button.setMinimumHeight(40)
-        self.add_product_button.clicked.connect(self.add_selected_product)
+        # -------------------------------------------------
+        # RIGHT PANEL - CURRENT SALE
+        # -------------------------------------------------
 
-        add_row.addWidget(self.add_product_button)
-        add_row.addStretch()
+        right = QFrame()
+        right.setObjectName("panel")
 
-        left_layout.addLayout(add_row)
+        right_layout = QVBoxLayout(right)
+        right_layout.setContentsMargins(18, 18, 18, 18)
+        right_layout.setSpacing(13)
 
         cart_header = QHBoxLayout()
 
@@ -424,23 +457,36 @@ class POSPage(QWidget):
         cart_header.addStretch()
         cart_header.addWidget(self.cart_count_label)
 
-        left_layout.addLayout(cart_header)
+        right_layout.addLayout(cart_header)
 
-        self.cart_table = QTableWidget(0, 5)
+        self.cart_table = QTableWidget()
+        self.cart_table.setColumnCount(5)
+
         self.cart_table.setHorizontalHeaderLabels([
-            "Product", "Quantity", "Unit Price", "Total", "Actions"
+            "Product", "Price", "Qty", "Subtotal", "Actions"
         ])
 
-        cart_header = self.cart_table.horizontalHeader()
-
-        cart_header.setSectionResizeMode(
+        self.cart_table.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch
         )
 
-        for column in range(1, 5):
-            cart_header.setSectionResizeMode(
-                column, QHeaderView.ResizeMode.ResizeToContents
-            )
+        self.cart_table.horizontalHeader().setSectionResizeMode(
+            1, QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        self.cart_table.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        self.cart_table.horizontalHeader().setSectionResizeMode(
+            3, QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        self.cart_table.horizontalHeader().setSectionResizeMode(
+            4, QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        self.cart_table.verticalHeader().setVisible(False)
 
         self.cart_table.setSelectionBehavior(
             QAbstractItemView.SelectionBehavior.SelectRows
@@ -450,111 +496,137 @@ class POSPage(QWidget):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
 
-        self.cart_table.verticalHeader().setVisible(False)
         self.cart_table.setAlternatingRowColors(True)
 
-        left_layout.addWidget(self.cart_table, 1)
+        self.cart_table.setMinimumHeight(220)
+        self.cart_table.setMaximumHeight(380)
 
-        right = QFrame()
-        right.setObjectName("panel")
-        right.setFixedWidth(290)
+        right_layout.addWidget(self.cart_table)
 
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(18, 18, 18, 18)
-        right_layout.setSpacing(13)
+        # Keep the totals and checkout controls near the bottom
+        # without allowing an empty cart to consume the whole panel.
+        right_layout.addStretch(1)
 
-        summary_title = QLabel("Sale Summary")
-        summary_title.setObjectName("section_title")
+        summary_frame = QFrame()
+        summary_frame.setStyleSheet("""
+            QFrame {
+                background: #F8FAFC;
+                border: 1px solid #E2E8F0;
+                border-radius: 9px;
+            }
+        """)
 
-        right_layout.addWidget(summary_title)
+        summary_layout = QVBoxLayout(summary_frame)
+        summary_layout.setContentsMargins(14, 12, 14, 12)
+        summary_layout.setSpacing(9)
+
+        subtotal_row = QHBoxLayout()
+
+        subtotal_title = QLabel("Subtotal")
+        subtotal_title.setObjectName("muted")
 
         self.subtotal_label = QLabel("KSh 0.00")
         self.subtotal_label.setObjectName("summary_value")
 
+        subtotal_row.addWidget(subtotal_title)
+        subtotal_row.addStretch()
+        subtotal_row.addWidget(self.subtotal_label)
+
+        total_row = QHBoxLayout()
+
+        total_title = QLabel("TOTAL")
+        total_title.setStyleSheet(
+            "font-size:13px;font-weight:bold;color:#172554;"
+        )
+
         self.total_label = QLabel("KSh 0.00")
         self.total_label.setObjectName("total_value")
+
+        total_row.addWidget(total_title)
+        total_row.addStretch()
+        total_row.addWidget(self.total_label)
+
+        paid_row = QHBoxLayout()
+
+        paid_title = QLabel("Paid")
+        paid_title.setObjectName("muted")
 
         self.paid_label = QLabel("KSh 0.00")
         self.paid_label.setObjectName("summary_value")
 
+        paid_row.addWidget(paid_title)
+        paid_row.addStretch()
+        paid_row.addWidget(self.paid_label)
+
+        balance_row = QHBoxLayout()
+
+        balance_title = QLabel("Balance Due")
+        balance_title.setStyleSheet(
+            "font-size:13px;font-weight:bold;color:#172554;"
+        )
+
         self.balance_label = QLabel("KSh 0.00")
         self.balance_label.setObjectName("balance_value")
 
-        self.add_summary_row(right_layout, "Subtotal", self.subtotal_label)
-        self.add_summary_row(right_layout, "Total Amount", self.total_label)
-        self.add_summary_row(right_layout, "Amount Paid", self.paid_label)
+        balance_row.addWidget(balance_title)
+        balance_row.addStretch()
+        balance_row.addWidget(self.balance_label)
 
-        right_layout.addSpacing(5)
-        right_layout.addWidget(QLabel("BALANCE DUE"))
-        right_layout.addWidget(self.balance_label)
-        right_layout.addSpacing(12)
+        summary_layout.addLayout(subtotal_row)
+        summary_layout.addLayout(total_row)
+        summary_layout.addLayout(paid_row)
+        summary_layout.addLayout(balance_row)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        separator.setStyleSheet("color:#E5EAF2;background:#E5EAF2;")
+        right_layout.addWidget(summary_frame)
 
-        right_layout.addWidget(separator)
+        action_row = QHBoxLayout()
 
-        self.complete_button = QPushButton("Complete Sale")
-        self.complete_button.setObjectName("success")
-        self.complete_button.setMinimumHeight(46)
-        self.complete_button.clicked.connect(self.complete_sale)
+        self.new_sale_button = QPushButton("New Sale")
+        self.new_sale_button.setObjectName("secondary")
+        self.new_sale_button.clicked.connect(self.start_new_sale)
 
-        right_layout.addWidget(self.complete_button)
-        right_layout.addStretch()
+        self.checkout_button = QPushButton("Complete Sale")
+        self.checkout_button.setObjectName("success")
+        self.checkout_button.clicked.connect(self.complete_sale)
 
-        help_label = QLabel(
-            "F3  Search Products\n"
-            "F5  Checkout\n\n"
-            "Use Complete Sale to record customer "
-            "payments and finish the transaction."
-        )
+        action_row.addWidget(self.new_sale_button)
+        action_row.addWidget(self.checkout_button)
 
-        help_label.setWordWrap(True)
-        help_label.setStyleSheet("""
-            background: #F8FAFC;
-            color: #64748B;
-            border-radius: 7px;
-            padding: 10px;
-            font-size: 11px;
-        """)
+        right_layout.addLayout(action_row)
 
-        right_layout.addWidget(help_label)
-
-        content.addWidget(left, 1)
-        content.addWidget(right)
+        content.addWidget(right, 2)
 
         main.addLayout(content, 1)
 
-    def add_summary_row(self, layout, title, value_label):
-        row = QHBoxLayout()
-
-        label = QLabel(title)
-        label.setObjectName("muted")
-
-        row.addWidget(label)
-        row.addStretch()
-        row.addWidget(value_label)
-
-        layout.addLayout(row)
-
     # -------------------------------------------------
-    # KEYBOARD SHORTCUTS
+    # SHORTCUTS
     # -------------------------------------------------
 
     def setup_shortcuts(self):
 
-        shortcuts = [
-            ("F3", lambda: self.search_input.setFocus()),
-            ("F5", self.complete_sale)
-        ]
+        self.search_shortcut = QShortcut(
+            QKeySequence("Ctrl+F"), self
+        )
 
-        self.shortcuts = []
+        self.search_shortcut.activated.connect(
+            self.search_input.setFocus
+        )
 
-        for key, callback in shortcuts:
-            shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.activated.connect(callback)
-            self.shortcuts.append(shortcut)
+        self.checkout_shortcut = QShortcut(
+            QKeySequence("F9"), self
+        )
+
+        self.checkout_shortcut.activated.connect(
+            self.complete_sale
+        )
+
+        self.new_sale_shortcut = QShortcut(
+            QKeySequence("Ctrl+N"), self
+        )
+
+        self.new_sale_shortcut.activated.connect(
+            self.start_new_sale
+        )
 
     # -------------------------------------------------
     # SALE CONTROLS
@@ -563,18 +635,17 @@ class POSPage(QWidget):
     def update_sale_controls(self):
 
         active = self.sale_id is not None
-        has_items = bool(self.cart)
 
-        self.add_product_button.setEnabled(active)
-        self.search_input.setEnabled(active)
-        self.search_button.setEnabled(active)
+        self.checkout_button.setEnabled(
+            active and bool(self.cart) and not self.processing_checkout
+        )
 
-        self.complete_button.setEnabled(
-            active and has_items and not self.processing_checkout
+        self.new_sale_button.setEnabled(
+            active and not self.processing_checkout
         )
 
     # -------------------------------------------------
-    # AUTOMATIC SALE CREATION
+    # START NEW SALE
     # -------------------------------------------------
 
     def start_new_sale(self):
@@ -583,22 +654,25 @@ class POSPage(QWidget):
             return
 
         self.starting_sale = True
-
         self.sale_label.setText("STARTING SALE...")
-        self.search_input.setEnabled(False)
-        self.search_button.setEnabled(False)
 
         try:
-            data = self.request_api("POST", "sales/")
+            data = self.request_api(
+                "POST",
+                "sales/"
+            )
 
             self.sale_id = data["id"]
-            self.sale_reference = data["reference"]
+            self.sale_reference = data.get("reference", "")
 
+            self.sale_data = data
             self.cart = data.get("items", [])
             self.payments = data.get("payments", [])
-            self.sale_data = data
 
-            self.sale_label.setText(f"SALE: {self.sale_reference}")
+            self.sale_label.setText(
+                f"SALE: {self.sale_reference}"
+            )
+
             self.sale_label.setStyleSheet("""
                 background: #DCFCE7;
                 color: #15803D;
@@ -609,12 +683,9 @@ class POSPage(QWidget):
             """)
 
             self.refresh_cart()
-
-            self.search_input.setEnabled(True)
-            self.search_button.setEnabled(True)
             self.search_input.setFocus()
 
-        except (requests.RequestException, KeyError, ValueError) as error:
+        except requests.RequestException as error:
             self.sale_label.setText("SALE NOT STARTED")
             self.show_error(error)
 
@@ -623,32 +694,25 @@ class POSPage(QWidget):
             self.update_sale_controls()
 
     # -------------------------------------------------
-    # LIVE PRODUCT SEARCH
+    # PRODUCT SEARCH
     # -------------------------------------------------
 
     def on_search_text_changed(self, text):
 
-        query = text.strip()
         self.search_timer.stop()
 
-        if not query:
+        if not text.strip():
             self.product_results.setRowCount(0)
             return
 
-        if self.sale_id is None:
-            return
-
-        self.search_timer.start()
+        if self.sale_id is not None:
+            self.search_timer.start()
 
     def search_product(self, show_feedback=True):
 
         query = self.search_input.text().strip()
 
-        if self.sale_id is None:
-            return
-
-        if not query:
-            self.product_results.setRowCount(0)
+        if not query or self.sale_id is None:
             return
 
         try:
@@ -665,70 +729,151 @@ class POSPage(QWidget):
                 row = self.product_results.rowCount()
                 self.product_results.insertRow(row)
 
-                values = [
-                    product.get("name", ""),
-                    product.get("barcode") or "-",
-                    f'{float(product["selling_price"]):,.2f}',
-                    product.get("current_stock", 0)
-                ]
+                image_item = QTableWidgetItem()
 
-                for column, value in enumerate(values):
-
-                    item = QTableWidgetItem(str(value))
-
-                    if column == 0:
-                        item.setData(Qt.ItemDataRole.UserRole, product)
-
-                    if column in (2, 3):
-                        item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-                    self.product_results.setItem(row, column, item)
-
-            if products:
-                self.product_results.selectRow(0)
-
-                if (
-                    len(products) == 1
-                    and products[0].get("barcode") == query
-                ):
-                    self.add_product_from_data(products[0])
-
-            elif show_feedback:
-                QMessageBox.information(
-                    self, "Product Search", "No matching products found."
+                image_item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
                 )
 
-        except (
-            requests.RequestException, KeyError, ValueError, TypeError
-        ) as error:
+                image_url = (
+                    product.get("image")
+                    or product.get("image_url")
+                )
+
+                thumbnail = self.load_product_thumbnail(image_url)
+
+                if thumbnail is not None:
+                    image_item.setIcon(QIcon(thumbnail))
+                else:
+                    image_item.setText("No image")
+
+                self.product_results.setItem(row, 0, image_item)
+
+                name_item = QTableWidgetItem(
+                    product.get("name", "")
+                )
+
+                name_item.setData(
+                    Qt.ItemDataRole.UserRole,
+                    product
+                )
+
+                self.product_results.setItem(row, 1, name_item)
+
+                barcode_item = QTableWidgetItem(
+                    str(product.get("barcode") or "-")
+                )
+
+                self.product_results.setItem(row, 2, barcode_item)
+
+                price_item = QTableWidgetItem(
+                    f'{float(product.get("selling_price", 0)):,.2f}'
+                )
+
+                price_item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
+
+                self.product_results.setItem(row, 3, price_item)
+
+                stock_item = QTableWidgetItem(
+                    str(product.get("current_stock", 0))
+                )
+
+                stock_item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
+
+                self.product_results.setItem(row, 4, stock_item)
+
+                self.product_results.setRowHeight(row, 96)
+
+            if products:
+
+                self.product_results.selectRow(0)
+
+                exact_barcode_product = next(
+                    (
+                        product for product in products
+                        if str(product.get("barcode") or "").strip() == query
+                    ),
+                    None
+                )
+
+                if exact_barcode_product is not None:
+                    self.add_product_from_data(exact_barcode_product)
+
+            elif show_feedback:
+
+                QMessageBox.information(
+                    self,
+                    "Product Search",
+                    "No matching products found."
+                )
+
+        except requests.RequestException as error:
             self.show_error(error)
+
+    # -------------------------------------------------
+    # PRODUCT IMAGE
+    # -------------------------------------------------
+
+    def load_product_thumbnail(self, image_url):
+
+        if not image_url:
+            return None
+
+        if image_url in self.product_image_cache:
+            return self.product_image_cache[image_url]
+
+        try:
+            response = requests.get(
+                image_url,
+                headers=self.api_headers(),
+                timeout=5
+            )
+
+            response.raise_for_status()
+
+            pixmap = QPixmap()
+
+            if not pixmap.loadFromData(response.content):
+                self.product_image_cache[image_url] = None
+                return None
+
+            thumbnail = pixmap.scaled(
+                85,
+                85,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+
+            self.product_image_cache[image_url] = thumbnail
+
+            return thumbnail
+
+        except requests.RequestException:
+            self.product_image_cache[image_url] = None
+            return None
 
     # -------------------------------------------------
     # ADD PRODUCT
     # -------------------------------------------------
 
-    def add_selected_product(self, row=None, column=None):
+    def add_product_from_row(self, row, column):
 
         if self.processing_product:
             return
 
-        if row is None:
-            row = self.product_results.currentRow()
-
-        if row < 0:
-            return
-
-        item = self.product_results.item(row, 0)
+        item = self.product_results.item(row, 1)
 
         if item is None:
             return
 
         product = item.data(Qt.ItemDataRole.UserRole)
 
-        if not product:
-            return
-
-        self.add_product_from_data(product)
+        if product:
+            self.add_product_from_data(product)
 
     def add_product_from_data(self, product):
 
@@ -738,24 +883,25 @@ class POSPage(QWidget):
         barcode = product.get("barcode")
 
         if not barcode:
+
             QMessageBox.warning(
                 self,
                 "Missing Barcode",
-                "This product has no barcode and cannot be added "
-                "through the current POS endpoint."
+                "This product does not have a barcode."
             )
+
             return
 
-        self.search_timer.stop()
         self.processing_product = True
-        self.product_results.setEnabled(False)
-        self.add_product_button.setEnabled(False)
 
         try:
             self.request_api(
                 "POST",
                 f"sales/{self.sale_id}/items/",
-                json={"barcode": barcode, "quantity": "1"}
+                json={
+                    "barcode": barcode,
+                    "quantity": "1"
+                }
             )
 
             self.load_sale()
@@ -768,7 +914,6 @@ class POSPage(QWidget):
 
         finally:
             self.processing_product = False
-            self.product_results.setEnabled(True)
             self.update_sale_controls()
 
     # -------------------------------------------------
@@ -780,7 +925,10 @@ class POSPage(QWidget):
         if self.sale_id is None:
             return
 
-        sale = self.request_api("GET", f"sales/{self.sale_id}/")
+        sale = self.request_api(
+            "GET",
+            f"sales/{self.sale_id}/"
+        )
 
         self.sale_data = sale
         self.cart = sale.get("items", [])
@@ -789,17 +937,8 @@ class POSPage(QWidget):
         self.refresh_cart()
 
     # -------------------------------------------------
-    # CART MANAGEMENT
+    # QUANTITY MANAGEMENT
     # -------------------------------------------------
-
-    def format_quantity(self, quantity):
-
-        value = float(quantity)
-
-        if value.is_integer():
-            return str(int(value))
-
-        return f"{value:.3f}".rstrip("0").rstrip(".")
 
     def change_quantity(self, item_id, current_quantity, change):
 
@@ -823,21 +962,24 @@ class POSPage(QWidget):
         except requests.RequestException as error:
             self.show_error(error)
 
+    # -------------------------------------------------
+    # REMOVE CART ITEM
+    # -------------------------------------------------
+
     def remove_cart_item(self, item_id, product_name):
 
         if self.sale_id is None:
             return
 
-        confirmation = QMessageBox.question(
+        answer = QMessageBox.question(
             self,
             "Remove Product",
             f"Remove {product_name} from this sale?",
             QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
 
-        if confirmation != QMessageBox.StandardButton.Yes:
+        if answer != QMessageBox.StandardButton.Yes:
             return
 
         try:
@@ -851,15 +993,26 @@ class POSPage(QWidget):
         except requests.RequestException as error:
             self.show_error(error)
 
+    # -------------------------------------------------
+    # REFRESH CART
+    # -------------------------------------------------
+
     def refresh_cart(self):
 
         self.cart_table.setRowCount(0)
 
-        self.subtotal = float(self.sale_data.get("subtotal", 0))
+        self.subtotal = float(
+            self.sale_data.get("subtotal", 0)
+        )
+
         self.total_amount = float(
             self.sale_data.get("total_amount", self.subtotal)
         )
-        self.total_paid = float(self.sale_data.get("total_paid", 0))
+
+        self.total_paid = float(
+            self.sale_data.get("total_paid", 0)
+        )
+
         self.balance = float(
             self.sale_data.get(
                 "balance",
@@ -874,32 +1027,59 @@ class POSPage(QWidget):
             row = self.cart_table.rowCount()
             self.cart_table.insertRow(row)
 
-            quantity = float(item["quantity"])
-            unit_price = float(item["unit_price"])
-            line_total = float(item["line_total"])
+            quantity = float(item.get("quantity", 0))
+            unit_price = float(item.get("unit_price", 0))
+            line_total = float(item.get("line_total", 0))
 
             item_count += quantity
 
-            values = [
-                item.get("product_name", ""),
-                self.format_quantity(quantity),
-                f"{unit_price:,.2f}",
+            product_name = item.get("product_name", "")
+
+            self.cart_table.setItem(
+                row,
+                0,
+                QTableWidgetItem(product_name)
+            )
+
+            quantity_text = (
+                str(int(quantity))
+                if quantity.is_integer()
+                else str(quantity)
+            )
+
+            quantity_item = QTableWidgetItem(quantity_text)
+
+            quantity_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
+
+            self.cart_table.setItem(row, 1, quantity_item)
+
+            price_item = QTableWidgetItem(
+                f"{unit_price:,.2f}"
+            )
+
+            price_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
+
+            self.cart_table.setItem(row, 2, price_item)
+
+            total_item = QTableWidgetItem(
                 f"{line_total:,.2f}"
-            ]
+            )
 
-            for column, value in enumerate(values):
+            total_item.setTextAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
 
-                table_item = QTableWidgetItem(str(value))
-
-                if column > 0:
-                    table_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-                self.cart_table.setItem(row, column, table_item)
+            self.cart_table.setItem(row, 3, total_item)
 
             action_widget = QWidget()
+
             action_layout = QHBoxLayout(action_widget)
-            action_layout.setContentsMargins(4, 2, 4, 2)
-            action_layout.setSpacing(5)
+            action_layout.setContentsMargins(3, 2, 3, 2)
+            action_layout.setSpacing(4)
 
             decrease_button = QPushButton("−")
             decrease_button.setObjectName("quantity")
@@ -907,7 +1087,9 @@ class POSPage(QWidget):
             decrease_button.setEnabled(quantity > 1)
 
             decrease_button.clicked.connect(
-                lambda checked=False, iid=item["id"], qty=quantity:
+                lambda checked=False,
+                iid=item["id"],
+                qty=quantity:
                 self.change_quantity(iid, qty, -1)
             )
 
@@ -916,19 +1098,22 @@ class POSPage(QWidget):
             increase_button.setToolTip("Increase quantity")
 
             increase_button.clicked.connect(
-                lambda checked=False, iid=item["id"], qty=quantity:
+                lambda checked=False,
+                iid=item["id"],
+                qty=quantity:
                 self.change_quantity(iid, qty, 1)
             )
 
             remove_button = QPushButton("Remove")
             remove_button.setObjectName("danger")
             remove_button.setToolTip("Remove product from sale")
-            remove_button.setMinimumWidth(78)
+            remove_button.setMinimumWidth(76)
             remove_button.setFixedHeight(29)
 
             remove_button.clicked.connect(
-                lambda checked=False, iid=item["id"],
-                name=item.get("product_name", "product"):
+                lambda checked=False,
+                iid=item["id"],
+                name=product_name:
                 self.remove_cart_item(iid, name)
             )
 
@@ -936,41 +1121,70 @@ class POSPage(QWidget):
             action_layout.addWidget(increase_button)
             action_layout.addWidget(remove_button)
 
-            self.cart_table.setCellWidget(row, 4, action_widget)
-            self.cart_table.setRowHeight(row, 38)
+            self.cart_table.setCellWidget(
+                row,
+                4,
+                action_widget
+            )
 
-        self.subtotal_label.setText(f"KSh {self.subtotal:,.2f}")
-        self.total_label.setText(f"KSh {self.total_amount:,.2f}")
-        self.paid_label.setText(f"KSh {self.total_paid:,.2f}")
-        self.balance_label.setText(f"KSh {self.balance:,.2f}")
+            self.cart_table.setRowHeight(row, 40)
+
+        self.subtotal_label.setText(
+            f"KSh {self.subtotal:,.2f}"
+        )
+
+        self.total_label.setText(
+            f"KSh {self.total_amount:,.2f}"
+        )
+
+        self.paid_label.setText(
+            f"KSh {self.total_paid:,.2f}"
+        )
+
+        self.balance_label.setText(
+            f"KSh {self.balance:,.2f}"
+        )
 
         self.cart_count_label.setText(
-            f"{self.format_quantity(item_count)} items"
+            f"{item_count:g} items"
         )
 
         self.update_sale_controls()
 
     # -------------------------------------------------
-    # CHECKOUT / PAYMENT
+    # CHECKOUT
     # -------------------------------------------------
 
     def complete_sale(self):
 
         if self.sale_id is None:
-            QMessageBox.warning(self, "Checkout", "No active sale.")
+
+            QMessageBox.warning(
+                self,
+                "Checkout",
+                "There is no active sale."
+            )
+
             return
 
         if not self.cart:
+
             QMessageBox.warning(
-                self, "Checkout",
+                self,
+                "Checkout",
                 "Add products before completing the sale."
             )
+
             return
 
         if self.processing_checkout:
             return
 
         self.open_checkout_dialog()
+
+    # -------------------------------------------------
+    # PAYMENT DIALOG
+    # -------------------------------------------------
 
     def open_checkout_dialog(self):
 
@@ -1017,7 +1231,7 @@ class POSPage(QWidget):
                 font-weight: bold;
             }
 
-            QLineEdit, QComboBox, QDoubleSpinBox {
+            QLineEdit, QComboBox {
                 background: #F8FAFC;
                 border: 1px solid #CBD5E1;
                 border-radius: 7px;
@@ -1026,8 +1240,7 @@ class POSPage(QWidget):
                 min-height: 20px;
             }
 
-            QLineEdit:focus, QComboBox:focus,
-            QDoubleSpinBox:focus {
+            QLineEdit:focus, QComboBox:focus {
                 border: 1px solid #2563EB;
                 background: white;
             }
@@ -1066,7 +1279,10 @@ class POSPage(QWidget):
         heading = QLabel("Complete Customer Sale")
         heading.setObjectName("checkout_heading")
 
-        subtitle = QLabel(f"Sale reference: {self.sale_reference}")
+        subtitle = QLabel(
+            f"Sale reference: {self.sale_reference}"
+        )
+
         subtitle.setObjectName("checkout_muted")
 
         layout.addWidget(heading)
@@ -1082,7 +1298,10 @@ class POSPage(QWidget):
         balance_caption = QLabel("OUTSTANDING BALANCE")
         balance_caption.setObjectName("balance_caption")
 
-        balance_amount = QLabel(f"KSh {self.balance:,.2f}")
+        balance_amount = QLabel(
+            f"KSh {self.balance:,.2f}"
+        )
+
         balance_amount.setObjectName("balance_amount")
 
         balance_layout.addWidget(balance_caption)
@@ -1096,18 +1315,9 @@ class POSPage(QWidget):
         method = QComboBox()
         method.addItems(["CASH", "MPESA", "CARD"])
 
-        # No currency prefix: enter plain numbers such as 200 or 500.
-        amount = QDoubleSpinBox()
-        amount.setDecimals(2)
-        amount.setMinimum(0.01)
-        amount.setMaximum(max(self.balance, 0.01))
-        amount.setSingleStep(100)
-        amount.setValue(self.balance)
-        amount.setPrefix("")
-        amount.setSuffix("")
-        amount.setGroupSeparatorShown(False)
-        amount.setKeyboardTracking(False)
-        amount.setAccelerated(True)
+        amount = QLineEdit()
+        amount.setPlaceholderText("Enter amount")
+        amount.setText(f"{self.balance:.2f}")
 
         reference = QLineEdit()
         reference.setPlaceholderText(
@@ -1125,6 +1335,7 @@ class POSPage(QWidget):
             "through this method. You can record another "
             "payment for the remaining balance."
         )
+
         hint.setWordWrap(True)
         hint.setObjectName("checkout_muted")
 
@@ -1138,24 +1349,48 @@ class POSPage(QWidget):
         pay_button = buttons.button(
             QDialogButtonBox.StandardButton.Ok
         )
+
         pay_button.setObjectName("checkout_button")
 
         cancel_button = buttons.button(
             QDialogButtonBox.StandardButton.Cancel
         )
+
         cancel_button.setObjectName("cancel_button")
 
         pay_button.setText("Pay & Complete Sale")
         cancel_button.setText("Cancel")
 
-        def update_payment_button(value):
-            if value >= self.balance - 0.009:
+        def current_payment_amount():
+
+            raw_amount = (
+                amount.text()
+                .strip()
+                .replace(",", "")
+                .replace(" ", "")
+            )
+
+            try:
+                return Decimal(raw_amount)
+
+            except (InvalidOperation, TypeError, ValueError):
+                return Decimal("0")
+
+        def update_payment_button(_value=None):
+
+            if (
+                current_payment_amount()
+                >= Decimal(str(self.balance)) - Decimal("0.009")
+            ):
+
                 pay_button.setText("Pay & Complete Sale")
+
             else:
+
                 pay_button.setText("Record Partial Payment")
 
-        amount.valueChanged.connect(update_payment_button)
-        update_payment_button(amount.value())
+        amount.textChanged.connect(update_payment_button)
+        update_payment_button()
 
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -1165,20 +1400,31 @@ class POSPage(QWidget):
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
 
-        payment_amount = round(amount.value(), 2)
+        payment_amount = current_payment_amount().quantize(
+            Decimal("0.01")
+        )
 
-        if payment_amount <= 0:
+        if payment_amount <= Decimal("0"):
+
             QMessageBox.warning(
-                self, "Invalid Payment",
+                self,
+                "Invalid Payment",
                 "Enter an amount greater than zero."
             )
+
             return
 
-        if payment_amount > self.balance + 0.009:
+        if (
+            payment_amount
+            > Decimal(str(self.balance)) + Decimal("0.009")
+        ):
+
             QMessageBox.warning(
-                self, "Invalid Payment",
+                self,
+                "Invalid Payment",
                 "The payment cannot exceed the outstanding balance."
             )
+
             return
 
         self.processing_checkout = True
@@ -1198,8 +1444,11 @@ class POSPage(QWidget):
             self.load_sale()
 
             if self.balance <= 0.009:
+
                 self.finalize_sale()
+
             else:
+
                 QMessageBox.information(
                     self,
                     "Payment Recorded",
@@ -1210,10 +1459,12 @@ class POSPage(QWidget):
                 )
 
         except requests.RequestException as error:
+
             self.show_error(error)
 
             try:
                 self.load_sale()
+
             except requests.RequestException:
                 pass
 
@@ -1256,6 +1507,7 @@ class POSPage(QWidget):
             self.cart_table.setRowCount(0)
 
             self.sale_label.setText("NO ACTIVE SALE")
+
             self.sale_label.setStyleSheet("""
                 background: #F1F5F9;
                 color: #64748B;

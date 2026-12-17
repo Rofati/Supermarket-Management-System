@@ -1,4 +1,3 @@
-
 import uuid
 from decimal import Decimal, InvalidOperation
 
@@ -25,7 +24,6 @@ from .services import (
 def error_response(message, status_code=status.HTTP_400_BAD_REQUEST):
     if isinstance(message, (list, tuple)):
         message = " ".join(str(item) for item in message)
-
     return Response({"error": str(message)}, status=status_code)
 
 
@@ -70,11 +68,7 @@ def sale_details(sale):
 
 
 def get_owned_sale(sale_id, user):
-    return get_object_or_404(
-        Sale,
-        pk=sale_id,
-        cashier=user
-    )
+    return get_object_or_404(Sale, pk=sale_id, cashier=user)
 
 
 @api_view(["GET"])
@@ -85,25 +79,30 @@ def product_search(request):
     products = Product.objects.filter(is_active=True)
 
     if query:
-        products = products.filter(
-            name__icontains=query
-        ) | products.filter(
-            barcode__icontains=query
+        products = (
+            products.filter(name__icontains=query)
+            | products.filter(barcode__icontains=query)
         )
 
     products = products.order_by("name")[:50]
 
-    data = [
-        {
+    data = []
+
+    for product in products:
+        image_url = None
+
+        if product.image:
+            image_url = request.build_absolute_uri(product.image.url)
+
+        data.append({
             "id": product.id,
             "name": product.name,
             "barcode": product.barcode or "",
+            "image": image_url,
             "selling_price": str(product.selling_price),
             "current_stock": str(product.current_stock),
             "unit": product.unit,
-        }
-        for product in products
-    ]
+        })
 
     return Response(data)
 
@@ -189,7 +188,10 @@ def sale_item_detail(request, sale_id, item_id):
         return error_response(exc)
 
     except Sale.DoesNotExist:
-        return error_response("Sale not found.", status.HTTP_404_NOT_FOUND)
+        return error_response(
+            "Sale not found.",
+            status.HTTP_404_NOT_FOUND
+        )
 
 
 @api_view(["POST"])
