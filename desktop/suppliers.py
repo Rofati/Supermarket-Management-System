@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
     QMessageBox, QDialog, QFormLayout, QTextEdit,
-    QAbstractItemView
+    QAbstractItemView, QFrame, QSizePolicy, QSpacerItem
 )
 from PySide6.QtCore import Qt
 
@@ -25,7 +25,9 @@ class SupplierForm(QDialog):
         self.setWindowTitle(
             "Edit Supplier" if supplier else "Add New Supplier"
         )
-        self.setMinimumWidth(450)
+        self.setMinimumSize(380, 430)
+        self.resize(520, 510)
+        self.setSizeGripEnabled(True)
 
         self.setup_ui()
         self.apply_styles()
@@ -35,18 +37,30 @@ class SupplierForm(QDialog):
 
     def setup_ui(self):
         layout = QVBoxLayout(self)
-        layout.setSpacing(15)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(18)
 
         heading = QLabel(
             "Edit Supplier" if self.supplier else "Add New Supplier"
         )
-        heading.setStyleSheet(
-            "font-size: 20px; font-weight: bold; color: #F1F5F9;"
+        heading.setObjectName("dialogHeading")
+
+        subtitle = QLabel(
+            "Update supplier information."
+            if self.supplier
+            else "Enter the supplier's details below."
         )
+        subtitle.setObjectName("dialogSubtitle")
+
         layout.addWidget(heading)
+        layout.addWidget(subtitle)
 
         form = QFormLayout()
-        form.setSpacing(12)
+        form.setSpacing(14)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
+        form.setFieldGrowthPolicy(
+            QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
+        )
 
         self.txt_name = QLineEdit()
         self.txt_contact = QLineEdit()
@@ -54,13 +68,19 @@ class SupplierForm(QDialog):
         self.txt_email = QLineEdit()
         self.txt_address = QTextEdit()
 
-        self.txt_address.setFixedHeight(85)
+        self.txt_address.setMinimumHeight(85)
+        self.txt_address.setMaximumHeight(120)
 
         self.txt_name.setPlaceholderText("Enter supplier/business name")
         self.txt_contact.setPlaceholderText("Contact person's name")
         self.txt_phone.setPlaceholderText("Phone number")
         self.txt_email.setPlaceholderText("Email address")
         self.txt_address.setPlaceholderText("Physical address")
+
+        self.txt_name.setMinimumHeight(40)
+        self.txt_contact.setMinimumHeight(40)
+        self.txt_phone.setMinimumHeight(40)
+        self.txt_email.setMinimumHeight(40)
 
         form.addRow("Supplier Name:", self.txt_name)
         form.addRow("Contact Person:", self.txt_contact)
@@ -69,11 +89,19 @@ class SupplierForm(QDialog):
         form.addRow("Address:", self.txt_address)
 
         layout.addLayout(form)
+        layout.addStretch()
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(10)
 
         self.btn_cancel = QPushButton("Cancel")
         self.btn_save = QPushButton("Save Supplier")
+
+        self.btn_cancel.setObjectName("cancelButton")
+        self.btn_save.setObjectName("saveButton")
+
+        self.btn_cancel.setMinimumHeight(42)
+        self.btn_save.setMinimumHeight(42)
 
         self.btn_cancel.clicked.connect(self.reject)
         self.btn_save.clicked.connect(self.save_supplier)
@@ -163,21 +191,35 @@ class SupplierForm(QDialog):
     def apply_styles(self):
         self.setStyleSheet("""
             QDialog {
-                background-color: #111827;
-                color: #F1F5F9;
+                background-color: #F3F6FB;
+                color: #172033;
+                font-family: "Segoe UI";
             }
 
             QLabel {
-                color: #E5E7EB;
+                color: #334155;
+                font-size: 12px;
+            }
+
+            QLabel#dialogHeading {
+                color: #172033;
+                font-size: 23px;
+                font-weight: 700;
+            }
+
+            QLabel#dialogSubtitle {
+                color: #64748B;
+                font-size: 12px;
             }
 
             QLineEdit, QTextEdit {
-                background-color: #1F2937;
-                color: #F1F5F9;
-                border: 1px solid #475569;
-                border-radius: 6px;
+                background-color: #FFFFFF;
+                color: #172033;
+                border: 1px solid #DCE3ED;
+                border-radius: 7px;
                 padding: 9px;
                 font-size: 13px;
+                selection-background-color: #2563EB;
             }
 
             QLineEdit:focus, QTextEdit:focus {
@@ -185,24 +227,31 @@ class SupplierForm(QDialog):
             }
 
             QPushButton {
-                background-color: #374151;
-                color: white;
                 border: none;
-                border-radius: 6px;
+                border-radius: 7px;
                 padding: 10px 16px;
-                font-weight: bold;
+                font-size: 12px;
+                font-weight: 600;
             }
 
-            QPushButton:hover {
-                background-color: #4B5563;
+            QPushButton#cancelButton {
+                background-color: #E8EDF5;
+                color: #334155;
+            }
+
+            QPushButton#cancelButton:hover {
+                background-color: #DCE4EF;
             }
 
             QPushButton#saveButton {
                 background-color: #2563EB;
+                color: white;
+            }
+
+            QPushButton#saveButton:hover {
+                background-color: #1D4ED8;
             }
         """)
-
-        self.btn_save.setObjectName("saveButton")
 
 
 class SuppliersPage(QWidget):
@@ -220,25 +269,23 @@ class SuppliersPage(QWidget):
 
     def setup_ui(self):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(25, 25, 25, 25)
-        main_layout.setSpacing(18)
+        main_layout.setContentsMargins(18, 18, 18, 18)
+        main_layout.setSpacing(16)
 
-        # PAGE HEADING
+        # PAGE HEADER
         heading_layout = QHBoxLayout()
+        heading_layout.setSpacing(12)
 
         title_section = QVBoxLayout()
+        title_section.setSpacing(4)
 
         title = QLabel("Supplier Management")
-        title.setStyleSheet(
-            "font-size: 25px; font-weight: bold; color: #F1F5F9;"
-        )
+        title.setObjectName("pageTitle")
 
         subtitle = QLabel(
             "Manage your suppliers and their contact information."
         )
-        subtitle.setStyleSheet(
-            "font-size: 13px; color: #9CA3AF;"
-        )
+        subtitle.setObjectName("pageSubtitle")
 
         title_section.addWidget(title)
         title_section.addWidget(subtitle)
@@ -246,31 +293,50 @@ class SuppliersPage(QWidget):
         heading_layout.addLayout(title_section)
         heading_layout.addStretch()
 
-        self.btn_add = QPushButton("+ Add Supplier")
+        self.btn_add = QPushButton("+  Add Supplier")
+        self.btn_add.setObjectName("primaryButton")
+        self.btn_add.setMinimumHeight(40)
         self.btn_add.clicked.connect(self.add_supplier)
 
         heading_layout.addWidget(self.btn_add)
 
         main_layout.addLayout(heading_layout)
 
-        # SEARCH AND REFRESH
-        toolbar = QHBoxLayout()
+        # SEARCH TOOLBAR CARD
+        toolbar_card = QFrame()
+        toolbar_card.setObjectName("toolbarCard")
+
+        toolbar = QHBoxLayout(toolbar_card)
+        toolbar.setContentsMargins(14, 12, 14, 12)
+        toolbar.setSpacing(10)
 
         self.txt_search = QLineEdit()
+        self.txt_search.setObjectName("searchInput")
+        self.txt_search.setMinimumHeight(42)
         self.txt_search.setPlaceholderText(
-            "Search by supplier name, contact person or phone..."
+            "Search suppliers by name, contact person, phone or email..."
         )
         self.txt_search.textChanged.connect(self.filter_suppliers)
 
         self.btn_refresh = QPushButton("Refresh")
+        self.btn_refresh.setObjectName("refreshButton")
+        self.btn_refresh.setMinimumHeight(42)
+        self.btn_refresh.setMinimumWidth(95)
         self.btn_refresh.clicked.connect(self.load_suppliers)
 
-        toolbar.addWidget(self.txt_search)
+        toolbar.addWidget(self.txt_search, 1)
         toolbar.addWidget(self.btn_refresh)
 
-        main_layout.addLayout(toolbar)
+        main_layout.addWidget(toolbar_card)
 
-        # SUPPLIER TABLE
+        # TABLE CARD
+        table_card = QFrame()
+        table_card.setObjectName("tableCard")
+
+        table_layout = QVBoxLayout(table_card)
+        table_layout.setContentsMargins(10, 10, 10, 10)
+        table_layout.setSpacing(0)
+
         self.table = QTableWidget()
 
         self.table.setColumnCount(6)
@@ -292,47 +358,67 @@ class SuppliersPage(QWidget):
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
+
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(56)
 
         header = self.table.horizontalHeader()
 
+        # Flexible columns automatically use available width.
         header.setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Interactive
-        )
-        header.setSectionResizeMode(
-            1, QHeaderView.ResizeMode.Interactive
-        )
-        header.setSectionResizeMode(
-            2, QHeaderView.ResizeMode.Interactive
-        )
-        header.setSectionResizeMode(
-            3, QHeaderView.ResizeMode.Interactive
-        )
-        header.setSectionResizeMode(
-            4, QHeaderView.ResizeMode.Interactive
-        )
-        header.setSectionResizeMode(
-            5, QHeaderView.ResizeMode.Fixed
+            QHeaderView.ResizeMode.Stretch
         )
 
-        # COLUMN WIDTHS
-        self.table.setColumnWidth(0, 180)  # Supplier Name
-        self.table.setColumnWidth(1, 180)  # Contact Person
-        self.table.setColumnWidth(2, 150)  # Phone
-        self.table.setColumnWidth(3, 140)  # Email
-        self.table.setColumnWidth(4, 150)  # Address
-        self.table.setColumnWidth(5, 170)  # Actions
+        # Actions receive enough space for both buttons.
+        header.setSectionResizeMode(
+            5, QHeaderView.ResizeMode.ResizeToContents
+        )
+
+        self.table.setColumnWidth(5, 150)
 
         self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(True)
+        self.table.setWordWrap(False)
 
-        main_layout.addWidget(self.table)
-
-        self.lbl_count = QLabel("Total suppliers: 0")
-        self.lbl_count.setStyleSheet(
-            "color: #9CA3AF; font-size: 12px;"
+        self.table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.table.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
 
-        main_layout.addWidget(self.lbl_count)
+        self.table.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
+        table_layout.addWidget(self.table)
+
+        main_layout.addWidget(table_card, 1)
+
+        # FOOTER
+        footer_layout = QHBoxLayout()
+
+        self.lbl_count = QLabel("Total suppliers: 0")
+        self.lbl_count.setObjectName("countLabel")
+
+        footer_layout.addWidget(self.lbl_count)
+        footer_layout.addStretch()
+
+        main_layout.addLayout(footer_layout)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        # Keep the actions column practical on smaller screens.
+        if hasattr(self, "table"):
+            available_width = self.table.viewport().width()
+
+            if available_width < 650:
+                self.table.setColumnWidth(5, 130)
+            else:
+                self.table.setColumnWidth(5, 155)
 
     def load_suppliers(self):
         headers = {
@@ -409,30 +495,56 @@ class SuppliersPage(QWidget):
 
             for column, value in enumerate(values):
                 item = QTableWidgetItem(str(value or ""))
+
                 item.setTextAlignment(
                     Qt.AlignmentFlag.AlignVCenter |
                     Qt.AlignmentFlag.AlignLeft
                 )
+
+                item.setToolTip(str(value or ""))
+
                 self.table.setItem(row, column, item)
 
+            # ACTION BUTTONS
             actions_widget = QWidget()
+
             actions_layout = QHBoxLayout(actions_widget)
-            actions_layout.setContentsMargins(4, 2, 4, 2)
+            actions_layout.setContentsMargins(4, 4, 4, 4)
             actions_layout.setSpacing(5)
 
             btn_edit = QPushButton("Edit")
             btn_delete = QPushButton("Delete")
 
+            btn_edit.setObjectName("editButton")
+            btn_delete.setObjectName("deleteButton")
+
+            btn_edit.setMinimumHeight(30)
+            btn_delete.setMinimumHeight(30)
+
+            btn_edit.setMinimumWidth(48)
+            btn_delete.setMinimumWidth(58)
+
+            btn_edit.setSizePolicy(
+                QSizePolicy.Policy.Expanding,
+                QSizePolicy.Policy.Fixed
+            )
+            btn_delete.setSizePolicy(
+                QSizePolicy.Policy.Expanding,
+                QSizePolicy.Policy.Fixed
+            )
+
+            btn_edit.setToolTip("Edit supplier")
+            btn_delete.setToolTip("Delete supplier")
+
             btn_edit.clicked.connect(
-                lambda checked=False, s=supplier: self.edit_supplier(s)
+                lambda checked=False, s=supplier:
+                self.edit_supplier(s)
             )
 
             btn_delete.clicked.connect(
-                lambda checked=False, s=supplier: self.delete_supplier(s)
+                lambda checked=False, s=supplier:
+                self.delete_supplier(s)
             )
-
-            btn_edit.setObjectName("editButton")
-            btn_delete.setObjectName("deleteButton")
 
             actions_layout.addWidget(btn_edit)
             actions_layout.addWidget(btn_delete)
@@ -513,17 +625,37 @@ class SuppliersPage(QWidget):
     def apply_styles(self):
         self.setStyleSheet("""
             QWidget {
-                background-color: #111827;
-                color: #F1F5F9;
+                background-color: #F3F6FB;
+                color: #172033;
+                font-family: "Segoe UI";
                 font-size: 13px;
             }
 
+            QLabel#pageTitle {
+                color: #172033;
+                font-size: 25px;
+                font-weight: 700;
+            }
+
+            QLabel#pageSubtitle {
+                color: #64748B;
+                font-size: 12px;
+            }
+
+            QFrame#toolbarCard,
+            QFrame#tableCard {
+                background-color: #FFFFFF;
+                border: 1px solid #E2E8F0;
+                border-radius: 10px;
+            }
+
             QLineEdit {
-                background-color: #1F2937;
-                color: #F1F5F9;
-                border: 1px solid #374151;
-                border-radius: 6px;
-                padding: 10px;
+                background-color: #FFFFFF;
+                color: #172033;
+                border: 1px solid #DCE3ED;
+                border-radius: 7px;
+                padding: 9px 12px;
+                font-size: 13px;
             }
 
             QLineEdit:focus {
@@ -531,52 +663,121 @@ class SuppliersPage(QWidget):
             }
 
             QPushButton {
-                background-color: #374151;
-                color: white;
                 border: none;
-                border-radius: 6px;
+                border-radius: 7px;
                 padding: 9px 13px;
-                font-weight: bold;
+                font-weight: 600;
+                font-size: 12px;
             }
 
-            QPushButton:hover {
-                background-color: #4B5563;
+            QPushButton#primaryButton {
+                background-color: #2563EB;
+                color: white;
+                padding: 10px 17px;
+            }
+
+            QPushButton#primaryButton:hover {
+                background-color: #1D4ED8;
+            }
+
+            QPushButton#refreshButton {
+                background-color: #E8EDF5;
+                color: #334155;
+            }
+
+            QPushButton#refreshButton:hover {
+                background-color: #DCE4EF;
             }
 
             QPushButton#editButton {
                 background-color: #2563EB;
-                padding: 6px 10px;
-            }
-
-            QPushButton#deleteButton {
-                background-color: #DC2626;
-                padding: 6px 10px;
+                color: white;
+                padding: 5px 7px;
+                font-size: 11px;
             }
 
             QPushButton#editButton:hover {
                 background-color: #1D4ED8;
             }
 
+            QPushButton#deleteButton {
+                background-color: #FEE2E2;
+                color: #B91C1C;
+                padding: 5px 7px;
+                font-size: 11px;
+            }
+
             QPushButton#deleteButton:hover {
-                background-color: #B91C1C;
+                background-color: #FECACA;
             }
 
             QTableWidget {
-                background-color: #172033;
-                alternate-background-color: #1E293B;
-                color: #F1F5F9;
-                gridline-color: #374151;
-                border: 1px solid #374151;
+                background-color: #FFFFFF;
+                alternate-background-color: #F8FAFC;
+                color: #334155;
+                gridline-color: #E2E8F0;
+                border: none;
                 border-radius: 7px;
-                selection-background-color: #1D4ED8;
+                selection-background-color: #DBEAFE;
+                selection-color: #172033;
+                font-size: 12px;
+            }
+
+            QTableWidget::item {
+                padding: 7px;
+                border-bottom: 1px solid #E8EDF4;
             }
 
             QHeaderView::section {
-                background-color: #263449;
-                color: #F1F5F9;
-                padding: 10px;
+                background-color: #F1F5F9;
+                color: #475569;
+                padding: 12px 8px;
                 border: none;
-                border-bottom: 1px solid #475569;
-                font-weight: bold;
+                border-right: 1px solid #E2E8F0;
+                border-bottom: 1px solid #DCE3ED;
+                font-size: 11px;
+                font-weight: 700;
+            }
+
+            QLabel#countLabel {
+                color: #64748B;
+                font-size: 12px;
+                font-weight: 600;
+            }
+
+            QScrollBar:vertical {
+                background: #F1F5F9;
+                width: 9px;
+                margin: 0;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:vertical {
+                background: #CBD5E1;
+                min-height: 25px;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:vertical:hover {
+                background: #94A3B8;
+            }
+
+            QScrollBar:horizontal {
+                background: #F1F5F9;
+                height: 9px;
+                margin: 0;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:horizontal {
+                background: #CBD5E1;
+                min-width: 25px;
+                border-radius: 4px;
+            }
+
+            QScrollBar::add-line,
+            QScrollBar::sub-line {
+                width: 0;
+                height: 0;
             }
         """)
