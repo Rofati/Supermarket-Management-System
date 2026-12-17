@@ -3,17 +3,21 @@ import requests
 
 from PySide6.QtWidgets import (
     QWidget,
+    QFrame,
     QLabel,
     QLineEdit,
     QPushButton,
     QVBoxLayout,
-    QMessageBox,
-    QCheckBox
+    QHBoxLayout,
+    QCheckBox,
+    QGraphicsDropShadowEffect
 )
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 
 from dashboard import DashboardWindow
+from notifications import Notification
 
 
 API_URL = "http://127.0.0.1:8000/api/auth/login/"
@@ -29,19 +33,36 @@ class LoginWindow(QWidget):
         self.user_data = None
         self.dashboard_window = None
 
-        self.setWindowTitle("RA Supermarket | Login")
-        self.setFixedSize(420, 520)
+        self.setWindowTitle("RA Technologies | Supermarket Login")
+        self.resize(480, 620)
+        self.setMinimumSize(440, 580)
 
         self.setStyleSheet("""
             QWidget {
-                background-color: #f4f6fa;
                 font-family: Segoe UI;
             }
 
-            QLabel#title {
-                font-size: 26px;
+            QWidget#mainWindow {
+                background-color: #f1f5f9;
+            }
+
+            QFrame#loginCard {
+                background-color: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 18px;
+            }
+
+            QLabel#brand {
+                color: #dc2626;
+                font-size: 13px;
                 font-weight: bold;
-                color: #172554;
+                letter-spacing: 2px;
+            }
+
+            QLabel#title {
+                color: #0f172a;
+                font-size: 27px;
+                font-weight: bold;
             }
 
             QLabel#subtitle {
@@ -49,42 +70,81 @@ class LoginWindow(QWidget):
                 font-size: 13px;
             }
 
+            QLabel#fieldLabel {
+                color: #334155;
+                font-size: 13px;
+                font-weight: 600;
+            }
+
             QLineEdit {
-                background-color: white;
-                color: #172554;
+                background-color: #f8fafc;
+                color: #0f172a;
                 border: 1px solid #cbd5e1;
-                border-radius: 8px;
-                padding: 12px;
+                border-radius: 9px;
+                padding: 12px 14px;
                 font-size: 14px;
-                selection-background-color: #2563eb;
+                selection-background-color: #dc2626;
                 selection-color: white;
             }
 
+            QLineEdit:hover {
+                border: 1px solid #94a3b8;
+            }
+
             QLineEdit:focus {
-                border: 1px solid #2563eb;
-            }
-
-            QPushButton#login {
-                background-color: #1d4ed8;
-                color: white;
-                border: none;
-                border-radius: 8px;
-                padding: 13px;
-                font-size: 15px;
-                font-weight: bold;
-            }
-
-            QPushButton#login:hover {
-                background-color: #1e40af;
-            }
-
-            QPushButton#login:disabled {
-                background-color: #94a3b8;
+                background-color: white;
+                border: 1px solid #dc2626;
             }
 
             QCheckBox {
                 color: #475569;
-                font-size: 12px;
+                font-size: 13px;
+                spacing: 9px;
+            }
+
+            QCheckBox::indicator {
+                width: 18px;
+                height: 18px;
+                border: 1px solid #94a3b8;
+                border-radius: 4px;
+                background-color: white;
+            }
+
+            QCheckBox::indicator:hover {
+                border: 1px solid #dc2626;
+            }
+
+            QCheckBox::indicator:checked {
+                background-color: #dc2626;
+                border: 1px solid #dc2626;
+            }
+
+            QPushButton#login {
+                background-color: #dc2626;
+                color: white;
+                border: none;
+                border-radius: 9px;
+                padding: 14px;
+                font-size: 14px;
+                font-weight: bold;
+            }
+
+            QPushButton#login:hover {
+                background-color: #b91c1c;
+            }
+
+            QPushButton#login:pressed {
+                background-color: #991b1b;
+            }
+
+            QPushButton#login:disabled {
+                background-color: #fca5a5;
+                color: white;
+            }
+
+            QLabel#footer {
+                color: #94a3b8;
+                font-size: 11px;
             }
         """)
 
@@ -92,11 +152,33 @@ class LoginWindow(QWidget):
 
     def build_ui(self):
 
-        layout = QVBoxLayout()
-        layout.setContentsMargins(40, 40, 40, 40)
-        layout.setSpacing(18)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(30, 30, 30, 30)
+        main_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        layout.addStretch()
+        self.setObjectName("mainWindow")
+
+        # Login card
+        self.card = QFrame()
+        self.card.setObjectName("loginCard")
+        self.card.setMaximumWidth(400)
+
+        shadow = QGraphicsDropShadowEffect()
+        shadow.setBlurRadius(35)
+        shadow.setXOffset(0)
+        shadow.setYOffset(8)
+        shadow.setColor(QColor(15, 23, 42, 25))
+
+        self.card.setGraphicsEffect(shadow)
+
+        card_layout = QVBoxLayout(self.card)
+        card_layout.setContentsMargins(32, 35, 32, 30)
+        card_layout.setSpacing(12)
+
+        # Branding
+        brand = QLabel("RA TECHNOLOGIES")
+        brand.setObjectName("brand")
+        brand.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         title = QLabel("RA SUPERMARKET")
         title.setObjectName("title")
@@ -106,49 +188,82 @@ class LoginWindow(QWidget):
         subtitle.setObjectName("subtitle")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        card_layout.addWidget(brand)
+        card_layout.addSpacing(8)
+        card_layout.addWidget(title)
+        card_layout.addWidget(subtitle)
+
+        card_layout.addSpacing(25)
+
+        # Username
+        username_label = QLabel("Username")
+        username_label.setObjectName("fieldLabel")
+
         self.username_input = QLineEdit()
-        self.username_input.setPlaceholderText("Username")
-        self.username_input.setMinimumHeight(45)
+        self.username_input.setPlaceholderText("Enter your username")
+        self.username_input.setMinimumHeight(48)
+
+        # Password
+        password_label = QLabel("Password")
+        password_label.setObjectName("fieldLabel")
 
         self.password_input = QLineEdit()
-        self.password_input.setPlaceholderText("Password")
-        self.password_input.setMinimumHeight(45)
+        self.password_input.setPlaceholderText("Enter your password")
+        self.password_input.setMinimumHeight(48)
         self.password_input.setEchoMode(
             QLineEdit.EchoMode.Password
         )
 
+        # Show password checkbox
         self.show_password = QCheckBox("Show password")
-        self.show_password.toggled.connect(
-            self.toggle_password
-        )
+        self.show_password.setChecked(False)
+        self.show_password.toggled.connect(self.toggle_password)
 
+        # Login button
         self.login_button = QPushButton("LOGIN")
         self.login_button.setObjectName("login")
-        self.login_button.setMinimumHeight(48)
+        self.login_button.setMinimumHeight(50)
+        self.login_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.login_button.clicked.connect(self.login)
 
+        # Keyboard support
         self.password_input.returnPressed.connect(self.login)
 
-        layout.addWidget(title)
-        layout.addWidget(subtitle)
-        layout.addSpacing(25)
-        layout.addWidget(self.username_input)
-        layout.addWidget(self.password_input)
-        layout.addWidget(self.show_password)
-        layout.addSpacing(10)
-        layout.addWidget(self.login_button)
+        card_layout.addWidget(username_label)
+        card_layout.addWidget(self.username_input)
 
-        layout.addStretch()
+        card_layout.addSpacing(8)
 
-        footer = QLabel("Powered by RA LAB SYSTEMS")
+        card_layout.addWidget(password_label)
+        card_layout.addWidget(self.password_input)
+
+        card_layout.addWidget(self.show_password)
+
+        card_layout.addSpacing(15)
+
+        card_layout.addWidget(self.login_button)
+
+        card_layout.addSpacing(15)
+
+        footer = QLabel("SECURE SYSTEM ACCESS")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        footer.setStyleSheet(
-            "color: #94a3b8; font-size: 11px;"
-        )
+        footer.setObjectName("footer")
 
-        layout.addWidget(footer)
+        card_layout.addWidget(footer)
 
-        self.setLayout(layout)
+        main_layout.addWidget(self.card)
+
+        # Company footer
+        company_footer = QLabel("Powered by RA TECHNOLOGIES")
+        company_footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        company_footer.setStyleSheet("""
+            color: #94a3b8;
+            font-size: 11px;
+            margin-top: 15px;
+        """)
+
+        main_layout.addWidget(company_footer)
+
         self.username_input.setFocus()
 
     def toggle_password(self, checked):
@@ -162,52 +277,6 @@ class LoginWindow(QWidget):
                 QLineEdit.EchoMode.Password
             )
 
-    def show_message(self, title, heading, details, icon):
-
-        msg = QMessageBox(self)
-        msg.setWindowTitle(title)
-        msg.setIcon(icon)
-
-        msg.setTextFormat(Qt.TextFormat.PlainText)
-        msg.setText(heading)
-        msg.setInformativeText(details)
-
-        msg.setStandardButtons(
-            QMessageBox.StandardButton.Ok
-        )
-
-        msg.setMinimumWidth(420)
-
-        msg.setStyleSheet("""
-            QMessageBox {
-                background-color: #ffffff;
-                min-width: 420px;
-            }
-
-            QLabel {
-                color: #172554;
-                font-family: Segoe UI;
-                font-size: 14px;
-                min-width: 340px;
-            }
-
-            QPushButton {
-                background-color: #1d4ed8;
-                color: white;
-                border: none;
-                border-radius: 6px;
-                padding: 8px 24px;
-                min-width: 80px;
-                font-weight: bold;
-            }
-
-            QPushButton:hover {
-                background-color: #1e40af;
-            }
-        """)
-
-        msg.exec()
-
     def login(self):
 
         username = self.username_input.text().strip()
@@ -215,16 +284,16 @@ class LoginWindow(QWidget):
 
         if not username or not password:
 
-            self.show_message(
+            Notification.warning(
+                self,
                 "Missing Details",
-                "LOGIN DETAILS REQUIRED",
-                "Please enter your username and password.",
-                QMessageBox.Icon.Warning
+                "Please enter your username and password."
             )
+
             return
 
         self.login_button.setEnabled(False)
-        self.login_button.setText("PLEASE WAIT...")
+        self.login_button.setText("AUTHENTICATING...")
 
         try:
 
@@ -245,15 +314,8 @@ class LoginWindow(QWidget):
                 self.username = data["username"]
                 self.user_data = data
 
-                self.show_message(
-                    "Login Successful",
-                    f"WELCOME, {self.username.upper()}!",
-                    "You have successfully logged into "
-                    "RA Supermarket.\n\n"
-                    "Your authentication has been verified.",
-                    QMessageBox.Icon.Information
-                )
-
+                # Proceed directly to dashboard.
+                # No welcome notification or Continue button.
                 self.accept_login(data)
 
             else:
@@ -266,49 +328,44 @@ class LoginWindow(QWidget):
                 except ValueError:
                     error_message = "Unable to process login."
 
-                self.show_message(
+                Notification.warning(
+                    self,
                     "Login Failed",
-                    "AUTHENTICATION FAILED",
-                    error_message,
-                    QMessageBox.Icon.Warning
+                    error_message
                 )
 
         except requests.exceptions.Timeout:
 
-            self.show_message(
+            Notification.warning(
+                self,
                 "Connection Timeout",
-                "SERVER NOT RESPONDING",
                 "The server took too long to respond. "
-                "Please try again.",
-                QMessageBox.Icon.Warning
+                "Please try again."
             )
 
         except requests.exceptions.ConnectionError:
 
-            self.show_message(
+            Notification.error(
+                self,
                 "Connection Error",
-                "SERVER CONNECTION FAILED",
                 "Cannot connect to the supermarket server.\n\n"
-                "Please ensure Django is running.",
-                QMessageBox.Icon.Critical
+                "Please ensure Django is running."
             )
 
         except requests.exceptions.RequestException as error:
 
-            self.show_message(
+            Notification.error(
+                self,
                 "System Error",
-                "UNEXPECTED ERROR",
-                str(error),
-                QMessageBox.Icon.Critical
+                str(error)
             )
 
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, AttributeError):
 
-            self.show_message(
+            Notification.error(
+                self,
                 "Authentication Error",
-                "INVALID SERVER RESPONSE",
-                "The server returned an invalid login response.",
-                QMessageBox.Icon.Critical
+                "The server returned an invalid login response."
             )
 
         finally:
@@ -340,6 +397,8 @@ class LoginWindow(QWidget):
 
         self.username_input.clear()
         self.password_input.clear()
+
+        self.show_password.setChecked(False)
 
         self.show()
         self.activateWindow()

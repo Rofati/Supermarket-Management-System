@@ -12,6 +12,7 @@ from PySide6.QtSvg import QSvgRenderer
 from pos import POSPage
 from products import ProductsPage
 from suppliers import SuppliersPage
+from notifications import Notification
 
 
 class DashboardWindow(QMainWindow):
@@ -551,15 +552,16 @@ class DashboardWindow(QMainWindow):
 
     def logout(self):
 
-        reply = QMessageBox.question(
+        reply = Notification.question(
             self,
             "Confirm Logout",
             "Are you sure you want to logout?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.No
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
         )
 
-        if reply == QMessageBox.Yes:
+        if reply == QMessageBox.StandardButton.Yes:
             self.logout_requested.emit()
 
     # --------------------------------------------------

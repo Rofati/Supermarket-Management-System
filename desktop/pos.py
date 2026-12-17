@@ -12,6 +12,8 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, QSize
 from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QIcon
 
+from notifications import Notification
+
 
 API_URL = "http://127.0.0.1:8000/api/auth/pos/"
 
@@ -302,7 +304,6 @@ class POSPage(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
 
-        # Recalculate cart columns whenever the window changes.
         if hasattr(self, "cart_table"):
             QTimer.singleShot(
                 0,
@@ -319,41 +320,33 @@ class POSPage(QWidget):
         if available_width <= 0:
             return
 
-        # Responsive cart column sizing.
         if available_width >= 520:
-
             qty_width = 50
             price_width = 82
             total_width = 92
             actions_width = 150
-
             button_size = 28
             remove_width = 70
             button_gap = 4
 
         elif available_width >= 430:
-
             qty_width = 44
             price_width = 72
             total_width = 80
             actions_width = 130
-
             button_size = 25
             remove_width = 60
             button_gap = 3
 
         else:
-
             qty_width = 40
             price_width = 62
             total_width = 70
             actions_width = 120
-
             button_size = 23
             remove_width = 56
             button_gap = 2
 
-        # Reserve space for the fixed columns.
         fixed_width = (
             qty_width
             + price_width
@@ -363,7 +356,6 @@ class POSPage(QWidget):
 
         product_width = available_width - fixed_width
 
-        # Ensure the product column remains usable.
         if product_width < 75:
 
             difference = 75 - product_width
@@ -396,13 +388,11 @@ class POSPage(QWidget):
         self.cart_table.setColumnWidth(3, total_width)
         self.cart_table.setColumnWidth(4, actions_width)
 
-        # Product column automatically uses remaining space.
         self.cart_table.horizontalHeader().setSectionResizeMode(
             0,
             QHeaderView.ResizeMode.Stretch
         )
 
-        # Update existing action buttons.
         for row in range(self.cart_table.rowCount()):
 
             widget = self.cart_table.cellWidget(row, 4)
@@ -474,7 +464,7 @@ class POSPage(QWidget):
             if error.response is not None:
                 message = self.api_error_message(error.response)
 
-        QMessageBox.critical(self, "POS Error", message)
+        Notification.error(self, "POS Error", message)
 
     def request_api(self, method, endpoint, **kwargs):
         response = requests.request(
@@ -498,7 +488,6 @@ class POSPage(QWidget):
         main.setContentsMargins(10, 10, 10, 10)
         main.setSpacing(10)
 
-        # HEADER
         header = QFrame()
         header.setObjectName("header_card")
 
@@ -554,7 +543,6 @@ class POSPage(QWidget):
 
         main.addWidget(header)
 
-        # MAIN CONTENT
         content = QSplitter(Qt.Orientation.Horizontal)
         content.setChildrenCollapsible(False)
         content.setHandleWidth(8)
@@ -762,7 +750,6 @@ class POSPage(QWidget):
         self.cart_table.setMinimumHeight(180)
         self.cart_table.verticalHeader().setDefaultSectionSize(54)
 
-        # Do not allow the table to force horizontal scrolling.
         self.cart_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
@@ -875,7 +862,6 @@ class POSPage(QWidget):
 
         main.addWidget(content, 1)
 
-        # Initial responsive sizing after layout is ready.
         QTimer.singleShot(
             100,
             self.adjust_responsive_layout
@@ -1124,7 +1110,7 @@ class POSPage(QWidget):
 
             elif show_feedback:
 
-                QMessageBox.information(
+                Notification.information(
                     self,
                     "Product Search",
                     "No matching products found."
@@ -1208,7 +1194,7 @@ class POSPage(QWidget):
 
         if not barcode:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Missing Barcode",
                 "This product does not have a barcode."
@@ -1306,12 +1292,14 @@ class POSPage(QWidget):
         if self.sale_id is None:
             return
 
-        answer = QMessageBox.question(
+        answer = Notification.question(
             self,
             "Remove Product",
             f"Remove {product_name} from this sale?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No
+            buttons=(
+                QMessageBox.StandardButton.Yes
+                | QMessageBox.StandardButton.No
+            )
         )
 
         if answer != QMessageBox.StandardButton.Yes:
@@ -1438,8 +1426,6 @@ class POSPage(QWidget):
                 row, 3, total_item
             )
 
-            # RESPONSIVE ACTION BUTTONS
-
             action_widget = QWidget()
 
             action_layout = QHBoxLayout(action_widget)
@@ -1514,7 +1500,6 @@ class POSPage(QWidget):
 
         self.update_sale_controls()
 
-        # Resize buttons after all cart rows have been created.
         QTimer.singleShot(
             0,
             self.adjust_responsive_layout
@@ -1528,7 +1513,7 @@ class POSPage(QWidget):
 
         if self.sale_id is None:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Checkout",
                 "There is no active sale."
@@ -1538,7 +1523,7 @@ class POSPage(QWidget):
 
         if not self.cart:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Checkout",
                 "Add products before completing the sale."
@@ -1784,7 +1769,7 @@ class POSPage(QWidget):
 
         if payment_amount <= Decimal("0"):
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Invalid Payment",
                 "Enter an amount greater than zero."
@@ -1798,7 +1783,7 @@ class POSPage(QWidget):
             + Decimal("0.009")
         ):
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Invalid Payment",
                 "The payment cannot exceed the outstanding balance."
@@ -1828,14 +1813,14 @@ class POSPage(QWidget):
 
             else:
 
-                QMessageBox.information(
+                Notification.success(
                     self,
-                    "Payment Recorded",
                     f"Payment recorded successfully.\n\n"
                     f"Remaining balance: "
                     f"KSh {self.balance:,.2f}\n\n"
                     f"Click Complete Sale again to record "
-                    f"the next payment."
+                    f"the next payment.",
+                    title="Payment Recorded"
                 )
 
         except requests.RequestException as error:
@@ -1900,11 +1885,10 @@ class POSPage(QWidget):
             self.refresh_cart()
             self.update_sale_controls()
 
-            QMessageBox.information(
+            Notification.success(
                 self,
-                "Sale Completed",
-                f"Sale {completed_reference} "
-                f"completed successfully."
+                f"Sale {completed_reference} completed successfully.",
+                title="Sale Completed"
             )
 
             self.start_new_sale()

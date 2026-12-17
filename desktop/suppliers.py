@@ -4,10 +4,12 @@ import requests
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QMessageBox, QDialog, QFormLayout, QTextEdit,
-    QAbstractItemView, QFrame, QSizePolicy, QSpacerItem
+    QDialog, QFormLayout, QTextEdit, QAbstractItemView,
+    QFrame, QSizePolicy, QMessageBox
 )
 from PySide6.QtCore import Qt
+
+from notifications import Notification
 
 
 API_URL = "http://127.0.0.1:8000/api/inventory/suppliers/"
@@ -126,7 +128,7 @@ class SupplierForm(QDialog):
         name = self.txt_name.text().strip()
 
         if not name:
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Missing Information",
                 "Supplier name is required."
@@ -163,26 +165,26 @@ class SupplierForm(QDialog):
                 )
 
             if response.status_code in (200, 201):
-                QMessageBox.information(
+                Notification.success(
                     self,
-                    "Success",
                     "Supplier saved successfully."
                 )
                 self.accept()
+
             else:
                 try:
                     error = response.json()
                 except ValueError:
                     error = response.text
 
-                QMessageBox.warning(
+                Notification.error(
                     self,
                     "Save Failed",
                     f"Could not save supplier:\n{error}"
                 )
 
         except requests.RequestException as error:
-            QMessageBox.critical(
+            Notification.error(
                 self,
                 "Connection Error",
                 f"Could not connect to the server:\n{error}"
@@ -219,7 +221,6 @@ class SupplierForm(QDialog):
                 border-radius: 7px;
                 padding: 9px;
                 font-size: 13px;
-                selection-background-color: #2563EB;
             }
 
             QLineEdit:focus, QTextEdit:focus {
@@ -302,7 +303,7 @@ class SuppliersPage(QWidget):
 
         main_layout.addLayout(heading_layout)
 
-        # SEARCH TOOLBAR CARD
+        # SEARCH TOOLBAR
         toolbar_card = QFrame()
         toolbar_card.setObjectName("toolbarCard")
 
@@ -329,13 +330,12 @@ class SuppliersPage(QWidget):
 
         main_layout.addWidget(toolbar_card)
 
-        # TABLE CARD
+        # SUPPLIER TABLE
         table_card = QFrame()
         table_card.setObjectName("tableCard")
 
         table_layout = QVBoxLayout(table_card)
         table_layout.setContentsMargins(10, 10, 10, 10)
-        table_layout.setSpacing(0)
 
         self.table = QTableWidget()
 
@@ -365,17 +365,14 @@ class SuppliersPage(QWidget):
 
         header = self.table.horizontalHeader()
 
-        # Flexible columns automatically use available width.
         header.setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
-
-        # Actions receive enough space for both buttons.
         header.setSectionResizeMode(
             5, QHeaderView.ResizeMode.ResizeToContents
         )
 
-        self.table.setColumnWidth(5, 150)
+        self.table.setColumnWidth(5, 155)
 
         self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(True)
@@ -394,7 +391,6 @@ class SuppliersPage(QWidget):
         )
 
         table_layout.addWidget(self.table)
-
         main_layout.addWidget(table_card, 1)
 
         # FOOTER
@@ -411,7 +407,6 @@ class SuppliersPage(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
 
-        # Keep the actions column practical on smaller screens.
         if hasattr(self, "table"):
             available_width = self.table.viewport().width()
 
@@ -445,7 +440,7 @@ class SuppliersPage(QWidget):
                 self.filter_suppliers()
 
             else:
-                QMessageBox.warning(
+                Notification.warning(
                     self,
                     "Loading Failed",
                     f"Could not load suppliers.\n"
@@ -453,7 +448,7 @@ class SuppliersPage(QWidget):
                 )
 
         except requests.RequestException as error:
-            QMessageBox.critical(
+            Notification.error(
                 self,
                 "Connection Error",
                 f"Could not connect to the server:\n{error}"
@@ -528,6 +523,7 @@ class SuppliersPage(QWidget):
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Fixed
             )
+
             btn_delete.setSizePolicy(
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Fixed
@@ -574,15 +570,12 @@ class SuppliersPage(QWidget):
     def delete_supplier(self, supplier):
         supplier_name = supplier.get("name", "this supplier")
 
-        confirmation = QMessageBox.question(
+        confirmation = Notification.question(
             self,
             "Confirm Deletion",
             f"Are you sure you want to delete {supplier_name}?\n\n"
             "Products linked to this supplier will remain in the "
-            "system, but their supplier association will be cleared.",
-            QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            "system, but their supplier association will be cleared."
         )
 
         if confirmation != QMessageBox.StandardButton.Yes:
@@ -600,15 +593,15 @@ class SuppliersPage(QWidget):
             )
 
             if response.status_code == 204:
-                QMessageBox.information(
+                Notification.success(
                     self,
-                    "Deleted",
-                    "Supplier deleted successfully."
+                    "Supplier deleted successfully.",
+                    title="Deleted"
                 )
                 self.load_suppliers()
 
             else:
-                QMessageBox.warning(
+                Notification.error(
                     self,
                     "Deletion Failed",
                     f"Could not delete supplier.\n"
@@ -616,7 +609,7 @@ class SuppliersPage(QWidget):
                 )
 
         except requests.RequestException as error:
-            QMessageBox.critical(
+            Notification.error(
                 self,
                 "Connection Error",
                 f"Could not connect to the server:\n{error}"

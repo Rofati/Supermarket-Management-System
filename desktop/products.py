@@ -13,6 +13,7 @@ from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QPixmap
 
 from categories import CategoriesDialog
+from notifications import Notification
 
 
 BASE_URL = "http://127.0.0.1:8000/api/inventory/"
@@ -298,7 +299,7 @@ class ProductForm(QDialog):
 
         except requests.RequestException as error:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Categories",
                 f"Could not load categories:\n{error}"
@@ -332,7 +333,7 @@ class ProductForm(QDialog):
 
         except requests.RequestException as error:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Suppliers",
                 f"Could not load suppliers:\n{error}"
@@ -455,7 +456,7 @@ class ProductForm(QDialog):
 
         if not name:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Validation",
                 "Product name is required."
@@ -465,7 +466,7 @@ class ProductForm(QDialog):
 
         if category_id is None:
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Validation",
                 "Please select a category."
@@ -533,10 +534,10 @@ class ProductForm(QDialog):
 
             response.raise_for_status()
 
-            QMessageBox.information(
+            Notification.success(
                 self,
-                "Success",
-                "Product saved successfully."
+                "Product saved successfully.",
+                title="Success"
             )
 
             self.accept()
@@ -553,7 +554,7 @@ class ProductForm(QDialog):
                 except ValueError:
                     message = error.response.text
 
-            QMessageBox.critical(
+            Notification.error(
                 self,
                 "Save Failed",
                 message
@@ -561,7 +562,7 @@ class ProductForm(QDialog):
 
         except OSError as error:
 
-            QMessageBox.critical(
+            Notification.error(
                 self,
                 "Image Error",
                 str(error)
@@ -821,7 +822,7 @@ class ProductsPage(QWidget):
 
         if row < 0 or row >= len(self.products):
 
-            QMessageBox.warning(
+            Notification.warning(
                 self,
                 "Select Product",
                 "Please select a product first."
@@ -866,7 +867,7 @@ class ProductsPage(QWidget):
 
         if not product.get("is_active"):
 
-            QMessageBox.information(
+            Notification.information(
                 self,
                 "Product",
                 "This product is already inactive."
@@ -874,12 +875,13 @@ class ProductsPage(QWidget):
 
             return
 
-        confirm = QMessageBox.question(
+        confirm = Notification.question(
             self,
             "Confirm Deactivation",
             f"Deactivate {product['name']}?",
             QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
         )
 
         if confirm != QMessageBox.StandardButton.Yes:
@@ -896,10 +898,10 @@ class ProductsPage(QWidget):
 
             response.raise_for_status()
 
-            QMessageBox.information(
+            Notification.success(
                 self,
-                "Success",
-                "Product deactivated successfully."
+                "Product deactivated successfully.",
+                title="Success"
             )
 
             self.load_products()
@@ -916,7 +918,7 @@ class ProductsPage(QWidget):
                 except ValueError:
                     message = error.response.text
 
-            QMessageBox.critical(
+            Notification.error(
                 self,
                 "Error",
                 message
