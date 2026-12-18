@@ -1,11 +1,10 @@
-
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QStackedWidget,
     QMessageBox, QGridLayout
 )
 
-from PySide6.QtCore import Qt, Signal, QByteArray, QSize
+from PySide6.QtCore import Qt, Signal, QByteArray, QSize, QTimer
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
@@ -161,32 +160,37 @@ class DashboardWindow(QMainWindow):
 
         self.pages = {}
         self.menu_buttons = {}
+        self._maximized_on_launch = False
 
         self.setWindowTitle("RA Supermarket Management System")
-        self.setMinimumSize(1100, 700)
-        self.resize(1400, 850)
+        self.setMinimumSize(1024, 680)
+        self.resize(1360, 820)
+        self.setWindowState(Qt.WindowState.WindowMaximized)
 
         self.setup_ui()
         self.apply_styles()
         self.navigate("Overview")
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._maximized_on_launch:
+            self._maximized_on_launch = True
+            QTimer.singleShot(0, self.showMaximized)
 
     # --------------------------------------------------
     # ICON GENERATION
     # --------------------------------------------------
 
     def create_menu_icon(self, name):
-
         svg_data = self.MENU_ICONS.get(name)
 
         if not svg_data:
             return QIcon()
 
-        renderer = QSvgRenderer(
-            QByteArray(svg_data.encode("utf-8"))
-        )
+        renderer = QSvgRenderer(QByteArray(svg_data.encode("utf-8")))
 
         pixmap = QPixmap(24, 24)
-        pixmap.fill(Qt.transparent)
+        pixmap.fill(Qt.GlobalColor.transparent)
 
         painter = QPainter(pixmap)
         renderer.render(painter)
@@ -199,7 +203,6 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def setup_ui(self):
-
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
 
@@ -208,7 +211,6 @@ class DashboardWindow(QMainWindow):
         main_layout.setSpacing(0)
 
         # SIDEBAR
-
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(235)
@@ -248,18 +250,14 @@ class DashboardWindow(QMainWindow):
         ]
 
         for item in menu_items:
-
             button = QPushButton(item)
             button.setObjectName("menuButton")
-            button.setCursor(Qt.PointingHandCursor)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.setMinimumHeight(43)
-
             button.setIcon(self.create_menu_icon(item))
             button.setIconSize(QSize(20, 20))
-
             button.clicked.connect(
-                lambda checked=False, name=item:
-                self.navigate(name)
+                lambda checked=False, name=item: self.navigate(name)
             )
 
             sidebar_layout.addWidget(button)
@@ -269,35 +267,31 @@ class DashboardWindow(QMainWindow):
 
         separator = QFrame()
         separator.setObjectName("sidebarSeparator")
-        separator.setFrameShape(QFrame.HLine)
-
+        separator.setFrameShape(QFrame.Shape.HLine)
         sidebar_layout.addWidget(separator)
 
         user_caption = QLabel("LOGGED IN AS")
         user_caption.setObjectName("userCaption")
-
         sidebar_layout.addWidget(user_caption)
 
         username_label = QLabel(self.username)
         username_label.setObjectName("usernameLabel")
-
         sidebar_layout.addWidget(username_label)
 
         logout_button = QPushButton("Logout")
         logout_button.setObjectName("logoutButton")
-        logout_button.setCursor(Qt.PointingHandCursor)
+        logout_button.setCursor(Qt.CursorShape.PointingHandCursor)
         logout_button.clicked.connect(self.logout)
 
         sidebar_layout.addSpacing(10)
         sidebar_layout.addWidget(logout_button)
 
         # MAIN CONTENT
-
         self.content_area = QFrame()
         self.content_area.setObjectName("contentArea")
 
         content_layout = QVBoxLayout(self.content_area)
-        content_layout.setContentsMargins(30, 25, 30, 25)
+        content_layout.setContentsMargins(28, 22, 28, 22)
         content_layout.setSpacing(12)
 
         self.page_title = QLabel("Overview")
@@ -313,60 +307,49 @@ class DashboardWindow(QMainWindow):
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("pageStack")
-
-        content_layout.addWidget(self.stack)
+        content_layout.addWidget(self.stack, 1)
 
         main_layout.addWidget(self.sidebar)
         main_layout.addWidget(self.content_area)
 
         # OVERVIEW
-
         overview_page = self.create_overview_page()
         self.stack.addWidget(overview_page)
         self.pages["Overview"] = overview_page
 
         # POS PAGE
-
         self.pos_page = POSPage(
             token=self.token,
             username=self.username
         )
-
         self.stack.addWidget(self.pos_page)
         self.pages["Point of Sale"] = self.pos_page
 
         # PRODUCTS PAGE
-
         self.products_page = ProductsPage(
             token=self.token,
             username=self.username
         )
-
         self.stack.addWidget(self.products_page)
         self.pages["Products"] = self.products_page
 
         # INVENTORY PAGE
-
         self.inventory_page = InventoryPage(
             token=self.token,
             username=self.username
         )
-
         self.stack.addWidget(self.inventory_page)
         self.pages["Inventory"] = self.inventory_page
 
         # SUPPLIERS PAGE
-
         self.suppliers_page = SuppliersPage(
             token=self.token,
             username=self.username
         )
-
         self.stack.addWidget(self.suppliers_page)
         self.pages["Suppliers"] = self.suppliers_page
 
         # OTHER PLACEHOLDER MODULES
-
         remaining_pages = [
             "Purchases",
             "Payments",
@@ -377,9 +360,7 @@ class DashboardWindow(QMainWindow):
         ]
 
         for page_name in remaining_pages:
-
             page = self.create_placeholder_page(page_name)
-
             self.stack.addWidget(page)
             self.pages[page_name] = page
 
@@ -388,15 +369,15 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def create_overview_page(self):
-
         page = QWidget()
+        page.setObjectName("pageRoot")
 
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 15, 0, 0)
-        layout.setSpacing(18)
+        layout.setContentsMargins(0, 12, 0, 0)
+        layout.setSpacing(16)
 
         cards_layout = QGridLayout()
-        cards_layout.setSpacing(15)
+        cards_layout.setSpacing(14)
 
         card_data = [
             ("TOTAL SALES", "KSh 0.00", "Today's sales"),
@@ -406,13 +387,12 @@ class DashboardWindow(QMainWindow):
         ]
 
         for index, (title, value, description) in enumerate(card_data):
-
             card = QFrame()
             card.setObjectName("statCard")
 
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(18, 16, 18, 16)
-            card_layout.setSpacing(7)
+            card_layout.setSpacing(6)
 
             title_label = QLabel(title)
             title_label.setObjectName("statTitle")
@@ -432,7 +412,6 @@ class DashboardWindow(QMainWindow):
         layout.addLayout(cards_layout)
 
         # SALES OVERVIEW
-
         sales_card = QFrame()
         sales_card.setObjectName("overviewCard")
 
@@ -442,9 +421,7 @@ class DashboardWindow(QMainWindow):
         sales_title = QLabel("Sales Overview")
         sales_title.setObjectName("sectionTitle")
 
-        sales_text = QLabel(
-            "Sales performance and trends will appear here."
-        )
+        sales_text = QLabel("Sales performance and trends will appear here.")
         sales_text.setObjectName("placeholderText")
 
         sales_layout.addWidget(sales_title)
@@ -454,7 +431,6 @@ class DashboardWindow(QMainWindow):
         layout.addWidget(sales_card)
 
         # QUICK ACTIONS
-
         actions_card = QFrame()
         actions_card.setObjectName("overviewCard")
 
@@ -478,23 +454,18 @@ class DashboardWindow(QMainWindow):
         ]
 
         for text, page_name in quick_actions:
-
             button = QPushButton(text)
             button.setObjectName("quickActionButton")
-            button.setCursor(Qt.PointingHandCursor)
-
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
             button.clicked.connect(
-                lambda checked=False, name=page_name:
-                self.navigate(name)
+                lambda checked=False, name=page_name: self.navigate(name)
             )
-
             buttons_layout.addWidget(button)
 
         actions_layout.addLayout(buttons_layout)
         layout.addWidget(actions_card)
 
         # RECENT ACTIVITY
-
         activity_card = QFrame()
         activity_card.setObjectName("overviewCard")
 
@@ -523,11 +494,11 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def create_placeholder_page(self, page_name):
-
         page = QWidget()
+        page.setObjectName("pageRoot")
 
         layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignCenter)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         title = QLabel(page_name)
         title.setObjectName("placeholderTitle")
@@ -537,8 +508,8 @@ class DashboardWindow(QMainWindow):
         )
         description.setObjectName("placeholderText")
 
-        layout.addWidget(title, alignment=Qt.AlignCenter)
-        layout.addWidget(description, alignment=Qt.AlignCenter)
+        layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(description, alignment=Qt.AlignmentFlag.AlignCenter)
 
         return page
 
@@ -547,25 +518,17 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def navigate(self, page_name):
-
         if page_name not in self.pages:
             return
 
         self.stack.setCurrentWidget(self.pages[page_name])
-
         self.page_title.setText(page_name)
-
         self.page_subtitle.setText(
             f"RA Supermarket Management System  /  {page_name}"
         )
 
         for name, button in self.menu_buttons.items():
-
-            button.setProperty(
-                "active",
-                name == page_name
-            )
-
+            button.setProperty("active", name == page_name)
             button.style().unpolish(button)
             button.style().polish(button)
             button.update()
@@ -575,7 +538,6 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def logout(self):
-
         reply = Notification.question(
             self,
             "Confirm Logout",
@@ -593,10 +555,9 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def apply_styles(self):
-
         self.setStyleSheet("""
-            QMainWindow {
-                background-color: #F4F6FA;
+            QMainWindow, #contentArea {
+                background-color: #F3F6FB;
             }
 
             #sidebar {
@@ -604,9 +565,9 @@ class DashboardWindow(QMainWindow):
             }
 
             #brand {
-                color: white;
+                color: #FFFFFF;
                 font-size: 20px;
-                font-weight: bold;
+                font-weight: 700;
                 letter-spacing: 1px;
             }
 
@@ -619,7 +580,7 @@ class DashboardWindow(QMainWindow):
             #menuLabel {
                 color: #94A3B8;
                 font-size: 10px;
-                font-weight: bold;
+                font-weight: 700;
                 letter-spacing: 1px;
             }
 
@@ -636,13 +597,13 @@ class DashboardWindow(QMainWindow):
 
             QPushButton#menuButton:hover {
                 background-color: #263B59;
-                color: white;
+                color: #FFFFFF;
             }
 
             QPushButton#menuButton[active="true"] {
                 background-color: #2563EB;
-                color: white;
-                font-weight: bold;
+                color: #FFFFFF;
+                font-weight: 700;
             }
 
             #sidebarSeparator {
@@ -654,36 +615,33 @@ class DashboardWindow(QMainWindow):
             #userCaption {
                 color: #94A3B8;
                 font-size: 9px;
-                font-weight: bold;
+                font-weight: 700;
             }
 
             #usernameLabel {
-                color: white;
+                color: #FFFFFF;
                 font-size: 14px;
-                font-weight: bold;
+                font-weight: 700;
             }
 
             QPushButton#logoutButton {
                 background-color: #263B59;
-                color: white;
+                color: #FFFFFF;
                 border: none;
-                border-radius: 6px;
+                border-radius: 7px;
                 padding: 11px;
                 font-size: 12px;
+                font-weight: 600;
             }
 
             QPushButton#logoutButton:hover {
                 background-color: #DC2626;
             }
 
-            #contentArea {
-                background-color: #F4F6FA;
-            }
-
             #pageTitle {
-                color: #111827;
+                color: #172033;
                 font-size: 25px;
-                font-weight: bold;
+                font-weight: 700;
             }
 
             #pageSubtitle {
@@ -696,22 +654,22 @@ class DashboardWindow(QMainWindow):
                 border: none;
             }
 
-            #statCard {
-                background-color: white;
-                border: 1px solid #E5E7EB;
+            #statCard, #overviewCard {
+                background-color: #FFFFFF;
+                border: 1px solid #E2E8F0;
                 border-radius: 10px;
             }
 
             #statTitle {
                 color: #64748B;
-                font-size: 10px;
-                font-weight: bold;
+                font-size: 11px;
+                font-weight: 700;
             }
 
             #statValue {
-                color: #111827;
-                font-size: 25px;
-                font-weight: bold;
+                color: #172033;
+                font-size: 24px;
+                font-weight: 700;
             }
 
             #statDescription {
@@ -719,41 +677,35 @@ class DashboardWindow(QMainWindow):
                 font-size: 11px;
             }
 
-            #overviewCard {
-                background-color: white;
-                border: 1px solid #E5E7EB;
-                border-radius: 10px;
-            }
-
             #sectionTitle {
-                color: #111827;
+                color: #172033;
                 font-size: 16px;
-                font-weight: bold;
+                font-weight: 700;
             }
 
             #placeholderText {
-                color: #94A3B8;
+                color: #64748B;
                 font-size: 12px;
             }
 
             #placeholderTitle {
-                color: #111827;
+                color: #172033;
                 font-size: 26px;
-                font-weight: bold;
+                font-weight: 700;
             }
 
             QPushButton#quickActionButton {
                 background-color: #EFF6FF;
                 color: #2563EB;
                 border: 1px solid #DBEAFE;
-                border-radius: 6px;
+                border-radius: 7px;
                 padding: 12px 14px;
-                font-size: 11px;
-                font-weight: bold;
+                font-size: 12px;
+                font-weight: 700;
             }
 
             QPushButton#quickActionButton:hover {
                 background-color: #2563EB;
-                color: white;
+                color: #FFFFFF;
             }
         """)

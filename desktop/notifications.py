@@ -1,8 +1,8 @@
-
 from PySide6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QWidget, QSizePolicy, QApplication,
-    QGraphicsDropShadowEffect, QFrame, QMessageBox
+    QPushButton, QSizePolicy, QApplication,
+    QGraphicsDropShadowEffect, QFrame, QMessageBox,
+    QScrollArea
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
@@ -13,38 +13,43 @@ class NotificationDialog(QDialog):
     CONFIG = {
         "success": {
             "icon": "✓",
-            "title_color": "#15803D",
-            "accent": "#16A34A",
-            "background": "#F0FDF4",
-            "button": "#16A34A",
+            "subtitle": "Operation completed",
+            "accent": "#059669",
+            "accent_hover": "#047857",
+            "badge_bg": "#DCFCE7",
+            "badge_border": "#BBF7D0",
         },
         "error": {
             "icon": "×",
-            "title_color": "#B91C1C",
+            "subtitle": "Something went wrong",
             "accent": "#DC2626",
-            "background": "#FEF2F2",
-            "button": "#DC2626",
+            "accent_hover": "#B91C1C",
+            "badge_bg": "#FEE2E2",
+            "badge_border": "#FECACA",
         },
         "warning": {
             "icon": "!",
-            "title_color": "#B45309",
+            "subtitle": "Attention required",
             "accent": "#D97706",
-            "background": "#FFFBEB",
-            "button": "#D97706",
+            "accent_hover": "#B45309",
+            "badge_bg": "#FEF3C7",
+            "badge_border": "#FDE68A",
         },
         "information": {
             "icon": "i",
-            "title_color": "#1D4ED8",
+            "subtitle": "Information",
             "accent": "#2563EB",
-            "background": "#EFF6FF",
-            "button": "#2563EB",
+            "accent_hover": "#1D4ED8",
+            "badge_bg": "#EFF6FF",
+            "badge_border": "#DBEAFE",
         },
         "question": {
             "icon": "?",
-            "title_color": "#1D4ED8",
+            "subtitle": "Please confirm",
             "accent": "#2563EB",
-            "background": "#EFF6FF",
-            "button": "#2563EB",
+            "accent_hover": "#1D4ED8",
+            "badge_bg": "#EFF6FF",
+            "badge_border": "#DBEAFE",
         },
     }
 
@@ -60,11 +65,9 @@ class NotificationDialog(QDialog):
         super().__init__(parent)
 
         self.kind = kind
-        self.config = self.CONFIG.get(
-            kind, self.CONFIG["information"]
-        )
-
+        self.config = self.CONFIG.get(kind, self.CONFIG["information"])
         self.result_button = QMessageBox.StandardButton.NoButton
+        self._drag_offset = None
 
         if buttons is None:
             buttons = QMessageBox.StandardButton.Ok
@@ -73,13 +76,14 @@ class NotificationDialog(QDialog):
 
         self.setWindowTitle(title)
         self.setWindowFlags(
-            Qt.WindowType.Dialog |
-            Qt.WindowType.FramelessWindowHint |
-            Qt.WindowType.WindowSystemMenuHint
+            Qt.WindowType.Dialog
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowSystemMenuHint
         )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setModal(True)
-        self.setMinimumWidth(340)
-        self.setMaximumWidth(520)
+        self.setMinimumWidth(380)
+        self.setMaximumWidth(540)
         self.setSizePolicy(
             QSizePolicy.Policy.Preferred,
             QSizePolicy.Policy.Minimum
@@ -92,52 +96,41 @@ class NotificationDialog(QDialog):
 
     def setup_ui(self, title, message, default_button):
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
+        # Outer margin leaves room for the drop shadow without clipping
+        main_layout.setContentsMargins(16, 16, 16, 16)
         main_layout.setSpacing(0)
 
         # MAIN CARD
         card = QFrame()
         card.setObjectName("notificationCard")
 
+        shadow = QGraphicsDropShadowEffect(card)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(15, 23, 42, 48))
+        card.setGraphicsEffect(shadow)
+
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(24, 24, 24, 22)
-        card_layout.setSpacing(16)
+        card_layout.setContentsMargins(24, 22, 24, 20)
+        card_layout.setSpacing(15)
 
         # HEADER
         header = QHBoxLayout()
-        header.setSpacing(13)
+        header.setSpacing(14)
 
         icon_label = QLabel(self.config["icon"])
         icon_label.setObjectName("notificationIcon")
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         icon_label.setFixedSize(46, 46)
 
-        icon_label.setStyleSheet(
-            f"""
-            background-color: {self.config['background']};
-            color: {self.config['accent']};
-            border-radius: 23px;
-            font-size: 25px;
-            font-weight: bold;
-            """
-        )
-
         heading_layout = QVBoxLayout()
-        heading_layout.setSpacing(4)
+        heading_layout.setSpacing(3)
 
-        title_label = QLabel(title)
+        title_label = QLabel(str(title))
         title_label.setObjectName("notificationTitle")
         title_label.setWordWrap(True)
 
-        status_label = QLabel(
-            {
-                "success": "Operation completed",
-                "error": "Something went wrong",
-                "warning": "Attention required",
-                "information": "Information",
-                "question": "Please confirm",
-            }.get(self.kind, "Notification")
-        )
+        status_label = QLabel(self.config["subtitle"])
         status_label.setObjectName("notificationSubtitle")
 
         heading_layout.addWidget(title_label)
@@ -148,59 +141,44 @@ class NotificationDialog(QDialog):
 
         card_layout.addLayout(header)
 
-        # MESSAGE
-        message_label = QLabel(str(message))
+        # MESSAGE (scrolls cleanly if server returns a long error payload)
+        message_text = str(message)
+        message_label = QLabel(message_text)
         message_label.setObjectName("notificationMessage")
         message_label.setWordWrap(True)
         message_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
 
-        card_layout.addWidget(message_label)
+        if len(message_text) > 320 or message_text.count("\n") > 7:
+            scroll = QScrollArea()
+            scroll.setObjectName("messageScroll")
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setMaximumHeight(220)
+            scroll.setWidget(message_label)
+            card_layout.addWidget(scroll)
+        else:
+            card_layout.addWidget(message_label)
 
         # DIVIDER
         divider = QFrame()
         divider.setObjectName("notificationDivider")
         divider.setFixedHeight(1)
-
         card_layout.addWidget(divider)
 
-        # BUTTONS
+        # BUTTONS (secondary actions left, primary action anchored right)
         button_layout = QHBoxLayout()
-        button_layout.setSpacing(9)
+        button_layout.setSpacing(10)
         button_layout.addStretch()
 
         button_definitions = [
-            (
-                QMessageBox.StandardButton.Yes,
-                "Yes",
-                "primary"
-            ),
-            (
-                QMessageBox.StandardButton.No,
-                "No",
-                "secondary"
-            ),
-            (
-                QMessageBox.StandardButton.Ok,
-                "Continue",
-                "primary"
-            ),
-            (
-                QMessageBox.StandardButton.Cancel,
-                "Cancel",
-                "secondary"
-            ),
-            (
-                QMessageBox.StandardButton.Retry,
-                "Retry",
-                "primary"
-            ),
-            (
-                QMessageBox.StandardButton.Ignore,
-                "Ignore",
-                "secondary"
-            ),
+            (QMessageBox.StandardButton.Cancel, "Cancel", "secondary"),
+            (QMessageBox.StandardButton.Ignore, "Ignore", "secondary"),
+            (QMessageBox.StandardButton.No, "No", "secondary"),
+            (QMessageBox.StandardButton.Retry, "Retry", "primary"),
+            (QMessageBox.StandardButton.Yes, "Yes", "primary"),
+            (QMessageBox.StandardButton.Ok, "Continue", "primary"),
         ]
 
         self.button_widgets = []
@@ -208,28 +186,21 @@ class NotificationDialog(QDialog):
         for button_value, button_text, button_type in button_definitions:
             if self.buttons & button_value:
                 button = QPushButton(button_text)
-
                 button.setObjectName(
                     "primaryButton"
                     if button_type == "primary"
                     else "secondaryButton"
                 )
-
-                button.setMinimumWidth(90)
+                button.setMinimumWidth(96)
                 button.setMinimumHeight(38)
-                button.setCursor(
-                    Qt.CursorShape.PointingHandCursor
-                )
-
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(
                     lambda checked=False, value=button_value:
                     self.finish(value)
                 )
 
                 button_layout.addWidget(button)
-                self.button_widgets.append(
-                    (button_value, button)
-                )
+                self.button_widgets.append((button_value, button))
 
         card_layout.addLayout(button_layout)
         main_layout.addWidget(card)
@@ -242,37 +213,60 @@ class NotificationDialog(QDialog):
                     button.setFocus()
                     break
         elif self.button_widgets:
-            self.button_widgets[0][1].setDefault(True)
+            self.button_widgets[-1][1].setDefault(True)
+            self.button_widgets[-1][1].setFocus()
 
     def finish(self, button):
         self.result_button = button
         self.accept()
 
+    def reject(self):
+        # Map Esc key cleanly to Cancel / No / Ok when available
+        if self.buttons & QMessageBox.StandardButton.Cancel:
+            self.result_button = QMessageBox.StandardButton.Cancel
+        elif self.buttons & QMessageBox.StandardButton.No:
+            self.result_button = QMessageBox.StandardButton.No
+        elif self.buttons & QMessageBox.StandardButton.Ok:
+            self.result_button = QMessageBox.StandardButton.Ok
+        super().reject()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_offset = (
+                event.globalPosition().toPoint()
+                - self.frameGeometry().topLeft()
+            )
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (
+            self._drag_offset is not None
+            and event.buttons() & Qt.MouseButton.LeftButton
+        ):
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._drag_offset = None
+        super().mouseReleaseEvent(event)
+
     def center_dialog(self):
         parent = self.parentWidget()
+        target_window = parent.window() if parent is not None else None
 
-        if parent:
-            parent_center = parent.mapToGlobal(
-                parent.rect().center()
-            )
-            x = parent_center.x() - self.width() // 2
-            y = parent_center.y() - self.height() // 2
+        if target_window is not None and target_window.isVisible():
+            center = target_window.frameGeometry().center()
         else:
             screen = QApplication.primaryScreen()
-
-            if screen:
-                geometry = screen.availableGeometry()
-                x = geometry.center().x() - self.width() // 2
-                y = geometry.center().y() - self.height() // 2
-            else:
+            if screen is None:
                 return
+            center = screen.availableGeometry().center()
 
-        screen = QApplication.screenAt(
-            parent_center if parent else
-            self.rect().center()
-        ) if QApplication.primaryScreen() else None
+        x = center.x() - self.width() // 2
+        y = center.y() - self.height() // 2
 
-        if screen:
+        screen = QApplication.screenAt(center) or QApplication.primaryScreen()
+        if screen is not None:
             geometry = screen.availableGeometry()
             x = max(geometry.left(), min(x, geometry.right() - self.width()))
             y = max(geometry.top(), min(y, geometry.bottom() - self.height()))
@@ -280,69 +274,116 @@ class NotificationDialog(QDialog):
         self.move(x, y)
 
     def apply_styles(self):
-        self.setStyleSheet("""
-            QDialog {
+        accent = self.config["accent"]
+        accent_hover = self.config["accent_hover"]
+        badge_bg = self.config["badge_bg"]
+        badge_border = self.config["badge_border"]
+
+        self.setStyleSheet(f"""
+            QDialog {{
                 background-color: transparent;
                 font-family: "Segoe UI";
-            }
+            }}
 
-            QFrame#notificationCard {
+            QFrame#notificationCard {{
                 background-color: #FFFFFF;
                 border: 1px solid #E2E8F0;
-                border-radius: 14px;
-            }
+                border-radius: 12px;
+            }}
 
-            QLabel#notificationTitle {
+            QLabel#notificationIcon {{
+                background-color: {badge_bg};
+                color: {accent};
+                border: 1px solid {badge_border};
+                border-radius: 23px;
+                font-size: 22px;
+                font-weight: 700;
+            }}
+
+            QLabel#notificationTitle {{
                 color: #172033;
                 font-size: 17px;
                 font-weight: 700;
                 background: transparent;
-            }
+            }}
 
-            QLabel#notificationSubtitle {
-                color: #94A3B8;
+            QLabel#notificationSubtitle {{
+                color: #64748B;
                 font-size: 11px;
+                font-weight: 600;
                 background: transparent;
-            }
+            }}
 
-            QLabel#notificationMessage {
-                color: #475569;
+            QLabel#notificationMessage {{
+                color: #334155;
                 font-size: 13px;
                 background: transparent;
-                padding: 3px 0;
-            }
+                padding: 2px 0;
+            }}
 
-            QFrame#notificationDivider {
-                background-color: #EAEFF5;
+            QScrollArea#messageScroll {{
+                background-color: transparent;
                 border: none;
-            }
+            }}
 
-            QPushButton {
-                border-radius: 7px;
-                padding: 8px 15px;
-                font-size: 12px;
-                font-weight: 600;
-            }
+            QScrollArea#messageScroll > QWidget > QWidget {{
+                background-color: transparent;
+            }}
 
-            QPushButton#primaryButton {
-                background-color: #2563EB;
-                color: white;
-                border: none;
-            }
-
-            QPushButton#primaryButton:hover {
-                background-color: #1D4ED8;
-            }
-
-            QPushButton#secondaryButton {
-                background-color: #F1F5F9;
-                color: #475569;
-                border: 1px solid #E2E8F0;
-            }
-
-            QPushButton#secondaryButton:hover {
+            QFrame#notificationDivider {{
                 background-color: #E2E8F0;
-            }
+                border: none;
+            }}
+
+            QPushButton {{
+                border-radius: 7px;
+                padding: 8px 16px;
+                font-size: 12px;
+                font-weight: 700;
+            }}
+
+            QPushButton#primaryButton {{
+                background-color: {accent};
+                color: #FFFFFF;
+                border: none;
+            }}
+
+            QPushButton#primaryButton:hover {{
+                background-color: {accent_hover};
+            }}
+
+            QPushButton#secondaryButton {{
+                background-color: #E8EDF5;
+                color: #334155;
+                border: none;
+            }}
+
+            QPushButton#secondaryButton:hover {{
+                background-color: #DCE4EF;
+            }}
+
+            QScrollBar:vertical {{
+                background: #F1F5F9;
+                width: 8px;
+                margin: 0;
+                border-radius: 4px;
+            }}
+
+            QScrollBar::handle:vertical {{
+                background: #CBD5E1;
+                min-height: 24px;
+                border-radius: 4px;
+            }}
+
+            QScrollBar::handle:vertical:hover {{
+                background: #94A3B8;
+            }}
+
+            QScrollBar::add-line,
+            QScrollBar::sub-line {{
+                width: 0;
+                height: 0;
+            }}
         """)
 
 
@@ -405,8 +446,8 @@ class Notification:
         title,
         message,
         buttons=(
-            QMessageBox.StandardButton.Yes |
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No
         ),
         defaultButton=QMessageBox.StandardButton.No
     ):

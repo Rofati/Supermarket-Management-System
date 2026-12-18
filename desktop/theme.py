@@ -1,0 +1,292 @@
+from PySide6.QtCore import Qt
+
+
+APP_STYLESHEET = """
+QMainWindow, QWidget {
+    font-family: "Segoe UI";
+    font-size: 13px;
+    color: #172033;
+}
+
+QWidget#pageRoot {
+    background-color: #F3F6FB;
+}
+
+QDialog {
+    background-color: #F3F6FB;
+    color: #172033;
+    font-family: "Segoe UI";
+}
+
+QFrame#card, QFrame#panel, QFrame#toolbarCard, QFrame#tableCard {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+
+QFrame#statCard {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+
+QLabel {
+    color: #334155;
+    background: transparent;
+}
+
+QLabel#statTitle {
+    color: #64748B;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QLabel#statValue {
+    color: #172033;
+    font-size: 24px;
+    font-weight: 700;
+}
+
+QLabel#statDescription, QLabel#muted, QLabel#statusLabel {
+    color: #64748B;
+    font-size: 12px;
+}
+
+QLabel#dialogHeading {
+    color: #172033;
+    font-size: 21px;
+    font-weight: 700;
+}
+
+QLabel#dialogSubtitle {
+    color: #64748B;
+    font-size: 12px;
+}
+
+QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox {
+    background-color: #F8FAFC;
+    color: #172033;
+    border: 1px solid #CBD5E1;
+    border-radius: 7px;
+    padding: 8px 12px;
+    font-size: 13px;
+    selection-background-color: #2563EB;
+    selection-color: #FFFFFF;
+}
+
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {
+    background-color: #FFFFFF;
+    border: 1px solid #2563EB;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #FFFFFF;
+    color: #172033;
+    border: 1px solid #CBD5E1;
+    selection-background-color: #DBEAFE;
+    selection-color: #1E3A8A;
+}
+
+QPushButton {
+    background-color: #E8EDF5;
+    color: #334155;
+    border: none;
+    border-radius: 7px;
+    padding: 9px 15px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background-color: #DCE4EF;
+}
+
+QPushButton:disabled {
+    background-color: #E2E8F0;
+    color: #94A3B8;
+}
+
+QPushButton#primaryButton {
+    background-color: #2563EB;
+    color: #FFFFFF;
+}
+
+QPushButton#primaryButton:hover {
+    background-color: #1D4ED8;
+}
+
+QPushButton#successButton {
+    background-color: #059669;
+    color: #FFFFFF;
+}
+
+QPushButton#successButton:hover {
+    background-color: #047857;
+}
+
+QPushButton#dangerButton {
+    background-color: #DC2626;
+    color: #FFFFFF;
+}
+
+QPushButton#dangerButton:hover {
+    background-color: #B91C1C;
+}
+
+QPushButton#dangerSoftButton {
+    background-color: #FEE2E2;
+    color: #B91C1C;
+}
+
+QPushButton#dangerSoftButton:hover {
+    background-color: #FECACA;
+}
+
+QTabWidget::pane {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+    padding: 8px;
+}
+
+QTabBar::tab {
+    background-color: #E8EDF5;
+    color: #475569;
+    padding: 10px 18px;
+    margin-right: 4px;
+    border-top-left-radius: 7px;
+    border-top-right-radius: 7px;
+    font-weight: 600;
+}
+
+QTabBar::tab:hover {
+    background-color: #DCE4EF;
+}
+
+QTabBar::tab:selected {
+    background-color: #2563EB;
+    color: #FFFFFF;
+}
+
+QTableWidget {
+    background-color: #FFFFFF;
+    alternate-background-color: #F8FAFC;
+    color: #172033;
+    gridline-color: #E2E8F0;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+    selection-background-color: #DBEAFE;
+    selection-color: #1E3A8A;
+    font-size: 12px;
+    outline: none;
+}
+
+QTableWidget::item {
+    padding: 7px;
+    border-bottom: 1px solid #E8EDF4;
+}
+
+QHeaderView::section {
+    background-color: #F1F5F9;
+    color: #475569;
+    padding: 11px 8px;
+    border: none;
+    border-right: 1px solid #E2E8F0;
+    border-bottom: 1px solid #CBD5E1;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QCheckBox {
+    color: #334155;
+    spacing: 8px;
+}
+
+QCheckBox::indicator {
+    width: 17px;
+    height: 17px;
+    border: 1px solid #94A3B8;
+    border-radius: 4px;
+    background-color: #FFFFFF;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #2563EB;
+    border-color: #2563EB;
+}
+
+QScrollBar:vertical {
+    background: #F1F5F9;
+    width: 9px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:vertical {
+    background: #CBD5E1;
+    min-height: 25px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: #94A3B8;
+}
+
+QScrollBar:horizontal {
+    background: #F1F5F9;
+    height: 9px;
+    border-radius: 4px;
+}
+
+QScrollBar::handle:horizontal {
+    background: #CBD5E1;
+    min-width: 25px;
+    border-radius: 4px;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+
+QMessageBox {
+    background-color: #FFFFFF;
+    color: #172033;
+}
+
+QMessageBox QLabel {
+    color: #334155;
+    padding: 8px;
+    min-width: 220px;
+}
+
+QMessageBox QPushButton {
+    background-color: #2563EB;
+    color: #FFFFFF;
+    min-width: 75px;
+}
+"""
+
+
+class FullScreenMixin:
+    """Adds F11 / Esc full-screen toggling to top-level windows."""
+
+    def toggle_fullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
+        self._sync_fullscreen_button()
+
+    def _sync_fullscreen_button(self):
+        btn = getattr(self, "fullscreen_button", None)
+        if btn is not None:
+            btn.setText("Windowed (F11)" if self.isFullScreen() else "Full Screen (F11)")
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_F11:
+            self.toggle_fullscreen()
+        elif event.key() == Qt.Key.Key_Escape and self.isFullScreen():
+            self.showNormal()
+            self._sync_fullscreen_button()
+        else:
+            super().keyPressEvent(event)
