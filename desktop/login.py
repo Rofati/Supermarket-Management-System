@@ -4,10 +4,9 @@ from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QLineEdit, QPushButton,
     QVBoxLayout, QHBoxLayout, QCheckBox, QGraphicsDropShadowEffect
 )
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 
-from dashboard import DashboardWindow
 from notifications import Notification
 
 
@@ -16,18 +15,17 @@ API_URL = "http://127.0.0.1:8000/api/auth/login/"
 
 class LoginWindow(QWidget):
 
+    login_successful = Signal(dict)
+
     def __init__(self):
         super().__init__()
 
         self.token = None
         self.username = None
         self.user_data = None
-        self.dashboard_window = None
 
         self.setObjectName("pageRoot")
-        self.setWindowTitle("RA Technologies | Supermarket Login")
-        self.setMinimumSize(520, 620)
-        self.resize(1100, 720)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self.setStyleSheet("""
             QWidget#pageRoot {
@@ -215,7 +213,7 @@ class LoginWindow(QWidget):
                 self.token = data["token"]
                 self.username = data["username"]
                 self.user_data = data
-                self.accept_login(data)
+                self.login_successful.emit(data)
             else:
                 try:
                     error_message = response.json().get(
@@ -246,17 +244,7 @@ class LoginWindow(QWidget):
             self.login_button.setEnabled(True)
             self.login_button.setText("LOGIN")
 
-    def accept_login(self, data):
-        self.hide()
-        self.dashboard_window = DashboardWindow(data)
-        self.dashboard_window.logout_requested.connect(self.handle_logout)
-        self.dashboard_window.showMaximized()
-
-    def handle_logout(self):
-        if self.dashboard_window:
-            self.dashboard_window.close()
-            self.dashboard_window = None
-
+    def reset_form(self):
         self.token = None
         self.username = None
         self.user_data = None
@@ -264,7 +252,4 @@ class LoginWindow(QWidget):
         self.username_input.clear()
         self.password_input.clear()
         self.show_password.setChecked(False)
-
-        self.showMaximized()
-        self.activateWindow()
         self.username_input.setFocus()

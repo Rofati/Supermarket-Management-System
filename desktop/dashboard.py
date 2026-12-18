@@ -1,10 +1,10 @@
 from PySide6.QtWidgets import (
-    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QStackedWidget,
     QMessageBox, QGridLayout
 )
 
-from PySide6.QtCore import Qt, Signal, QByteArray, QSize, QTimer
+from PySide6.QtCore import Qt, Signal, QByteArray, QSize
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
@@ -15,7 +15,7 @@ from suppliers import SuppliersPage
 from notifications import Notification
 
 
-class DashboardWindow(QMainWindow):
+class DashboardWindow(QWidget):
 
     logout_requested = Signal()
 
@@ -148,34 +148,26 @@ class DashboardWindow(QMainWindow):
         a8 8 0 0 1 0 2Z"
         fill="none" stroke="white" stroke-width="1.5"
         stroke-linejoin="round"/>
+        </svg>
         """,
     }
 
-    def __init__(self, user_data):
-        super().__init__()
+    def __init__(self, user_data, parent=None):
+        super().__init__(parent)
 
-        self.user_data = user_data
-        self.token = user_data.get("token")
-        self.username = user_data.get("username", "User")
+        self.user_data = user_data or {}
+        self.token = self.user_data.get("token")
+        self.username = self.user_data.get("username", "User")
 
         self.pages = {}
         self.menu_buttons = {}
-        self._maximized_on_launch = False
 
-        self.setWindowTitle("RA Supermarket Management System")
-        self.setMinimumSize(1024, 680)
-        self.resize(1360, 820)
-        self.setWindowState(Qt.WindowState.WindowMaximized)
+        self.setObjectName("dashboardRoot")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self.setup_ui()
         self.apply_styles()
         self.navigate("Overview")
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        if not self._maximized_on_launch:
-            self._maximized_on_launch = True
-            QTimer.singleShot(0, self.showMaximized)
 
     # --------------------------------------------------
     # ICON GENERATION
@@ -187,7 +179,7 @@ class DashboardWindow(QMainWindow):
         if not svg_data:
             return QIcon()
 
-        renderer = QSvgRenderer(QByteArray(svg_data.encode("utf-8")))
+        renderer = QSvgRenderer(QByteArray(svg_data.strip().encode("utf-8")))
 
         pixmap = QPixmap(24, 24)
         pixmap.fill(Qt.GlobalColor.transparent)
@@ -203,10 +195,7 @@ class DashboardWindow(QMainWindow):
     # --------------------------------------------------
 
     def setup_ui(self):
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
-
-        main_layout = QHBoxLayout(central_widget)
+        main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
@@ -216,8 +205,8 @@ class DashboardWindow(QMainWindow):
         self.sidebar.setFixedWidth(235)
 
         sidebar_layout = QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(15, 25, 15, 20)
-        sidebar_layout.setSpacing(8)
+        sidebar_layout.setContentsMargins(15, 20, 15, 16)
+        sidebar_layout.setSpacing(4)
 
         brand = QLabel("RA SUPERMARKET")
         brand.setObjectName("brand")
@@ -227,13 +216,13 @@ class DashboardWindow(QMainWindow):
 
         sidebar_layout.addWidget(brand)
         sidebar_layout.addWidget(subtitle)
-        sidebar_layout.addSpacing(28)
+        sidebar_layout.addSpacing(16)
 
         menu_label = QLabel("MAIN MENU")
         menu_label.setObjectName("menuLabel")
 
         sidebar_layout.addWidget(menu_label)
-        sidebar_layout.addSpacing(8)
+        sidebar_layout.addSpacing(4)
 
         menu_items = [
             "Overview",
@@ -253,7 +242,7 @@ class DashboardWindow(QMainWindow):
             button = QPushButton(item)
             button.setObjectName("menuButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setMinimumHeight(43)
+            button.setMinimumHeight(38)
             button.setIcon(self.create_menu_icon(item))
             button.setIconSize(QSize(20, 20))
             button.clicked.connect(
@@ -283,7 +272,7 @@ class DashboardWindow(QMainWindow):
         logout_button.setCursor(Qt.CursorShape.PointingHandCursor)
         logout_button.clicked.connect(self.logout)
 
-        sidebar_layout.addSpacing(10)
+        sidebar_layout.addSpacing(8)
         sidebar_layout.addWidget(logout_button)
 
         # MAIN CONTENT
@@ -310,7 +299,7 @@ class DashboardWindow(QMainWindow):
         content_layout.addWidget(self.stack, 1)
 
         main_layout.addWidget(self.sidebar)
-        main_layout.addWidget(self.content_area)
+        main_layout.addWidget(self.content_area, 1)
 
         # OVERVIEW
         overview_page = self.create_overview_page()
@@ -378,6 +367,8 @@ class DashboardWindow(QMainWindow):
 
         cards_layout = QGridLayout()
         cards_layout.setSpacing(14)
+        cards_layout.setColumnStretch(0, 1)
+        cards_layout.setColumnStretch(1, 1)
 
         card_data = [
             ("TOTAL SALES", "KSh 0.00", "Today's sales"),
@@ -556,28 +547,28 @@ class DashboardWindow(QMainWindow):
 
     def apply_styles(self):
         self.setStyleSheet("""
-            QMainWindow, #contentArea {
+            QWidget#dashboardRoot, QFrame#contentArea {
                 background-color: #F3F6FB;
             }
 
-            #sidebar {
+            QFrame#sidebar {
                 background-color: #111D32;
             }
 
-            #brand {
+            QLabel#brand {
                 color: #FFFFFF;
                 font-size: 20px;
                 font-weight: 700;
                 letter-spacing: 1px;
             }
 
-            #brandSubtitle {
+            QLabel#brandSubtitle {
                 color: #94A3B8;
                 font-size: 9px;
                 letter-spacing: 2px;
             }
 
-            #menuLabel {
+            QLabel#menuLabel {
                 color: #94A3B8;
                 font-size: 10px;
                 font-weight: 700;
@@ -606,19 +597,19 @@ class DashboardWindow(QMainWindow):
                 font-weight: 700;
             }
 
-            #sidebarSeparator {
+            QFrame#sidebarSeparator {
                 background-color: #334155;
                 max-height: 1px;
                 border: none;
             }
 
-            #userCaption {
+            QLabel#userCaption {
                 color: #94A3B8;
                 font-size: 9px;
                 font-weight: 700;
             }
 
-            #usernameLabel {
+            QLabel#usernameLabel {
                 color: #FFFFFF;
                 font-size: 14px;
                 font-weight: 700;
@@ -638,57 +629,57 @@ class DashboardWindow(QMainWindow):
                 background-color: #DC2626;
             }
 
-            #pageTitle {
+            QLabel#pageTitle {
                 color: #172033;
                 font-size: 25px;
                 font-weight: 700;
             }
 
-            #pageSubtitle {
+            QLabel#pageSubtitle {
                 color: #64748B;
                 font-size: 12px;
             }
 
-            #pageStack {
+            QStackedWidget#pageStack {
                 background-color: transparent;
                 border: none;
             }
 
-            #statCard, #overviewCard {
+            QFrame#statCard, QFrame#overviewCard {
                 background-color: #FFFFFF;
                 border: 1px solid #E2E8F0;
                 border-radius: 10px;
             }
 
-            #statTitle {
+            QLabel#statTitle {
                 color: #64748B;
                 font-size: 11px;
                 font-weight: 700;
             }
 
-            #statValue {
+            QLabel#statValue {
                 color: #172033;
                 font-size: 24px;
                 font-weight: 700;
             }
 
-            #statDescription {
+            QLabel#statDescription {
                 color: #94A3B8;
                 font-size: 11px;
             }
 
-            #sectionTitle {
+            QLabel#sectionTitle {
                 color: #172033;
                 font-size: 16px;
                 font-weight: 700;
             }
 
-            #placeholderText {
+            QLabel#placeholderText {
                 color: #64748B;
                 font-size: 12px;
             }
 
-            #placeholderTitle {
+            QLabel#placeholderTitle {
                 color: #172033;
                 font-size: 26px;
                 font-weight: 700;
