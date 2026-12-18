@@ -1,7 +1,7 @@
 
 from rest_framework import serializers
 
-from .models import Category, Supplier, Product
+from .models import Category, Supplier, Product, StockMovement
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -67,5 +67,62 @@ class ProductSerializer(serializers.ModelSerializer):
 
         read_only_fields = [
             "id",
+            "created_at",
+        ]
+
+    def get_fields(self):
+        fields = super().get_fields()
+
+        # Opening stock can only be entered when creating a product.
+        # Subsequent stock changes must go through Inventory.
+        if self.instance is not None:
+            fields["current_stock"].read_only = True
+
+        return fields
+
+
+class StockMovementSerializer(serializers.ModelSerializer):
+
+    product_name = serializers.CharField(
+        source="product.name",
+        read_only=True
+    )
+
+    product_barcode = serializers.CharField(
+        source="product.barcode",
+        read_only=True
+    )
+
+    product_unit = serializers.CharField(
+        source="product.unit",
+        read_only=True
+    )
+
+    class Meta:
+        model = StockMovement
+
+        fields = [
+            "id",
+            "product",
+            "product_name",
+            "product_barcode",
+            "product_unit",
+            "movement_type",
+            "quantity",
+            "reference",
+            "notes",
+            "created_at",
+        ]
+
+        read_only_fields = [
+            "id",
+            "product",
+            "product_name",
+            "product_barcode",
+            "product_unit",
+            "movement_type",
+            "quantity",
+            "reference",
+            "notes",
             "created_at",
         ]

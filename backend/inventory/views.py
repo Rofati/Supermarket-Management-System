@@ -1,14 +1,24 @@
+
+from decimal import Decimal
+
+from django.db import transaction
+from django.db.models import Q, Sum, F, DecimalField, ExpressionWrapper
+from django.db.models.functions import Coalesce
+from django.core.exceptions import ValidationError
+
+from rest_framework import viewsets, filters, status
+from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from django.db.models import Q
-
-from rest_framework import viewsets, filters
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 
-from .models import Category, Supplier, Product
+from .models import Category, Supplier, Product, StockMovement
+
 from .serializers import (
     CategorySerializer,
     SupplierSerializer,
     ProductSerializer,
+    StockMovementSerializer,
 )
 
 
@@ -35,11 +45,12 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     serializer_class = ProductSerializer
     permission_classes = [IsAuthenticated]
+
     parser_classes = [
-    MultiPartParser,
-    FormParser,
-    JSONParser,
-]
+        MultiPartParser,
+        FormParser,
+        JSONParser,
+    ]
 
     filter_backends = [filters.OrderingFilter]
 
@@ -74,6 +85,199 @@ class ProductViewSet(viewsets.ModelViewSet):
         if active is not None:
             queryset = queryset.filter(
                 is_active=active.lower() == "true"
+            )
+
+        return queryset
+
+    @action(detail=False, methods=["get"])
+    def summary(self, request):
+
+        products = Product.objects.filter(is_active=True)
+
+        total_products = products.count()
+
+        low_stock = products.filter(
+            current_stock__gt=0,
+            current_stock__lte=F("reorder_level")
+        ).count()
+
+        out_of_stock = products.filter(
+            current_stock__lte=0
+        ).count()
+
+        valuation_expression = ExpressionWrapper(
+            F("current_stock") * F("purchase_price"),
+            output_field=DecimalField(
+                max_digits=24,
+                decimal_places=3
+            )
+        )
+
+        stock_valuation = products.aggregate(
+            total=Coalesce(
+                Sum(valuation_expression),
+                Decimal("0.000")
+            )
+        )["total"]
+
+        return Response({
+            "total_products": total_products,
+            "low_stock": low_stock,
+            "out_of_stock": out_of_stock,
+            "stock_valuation": stock_valuation,
+        })
+
+    @action(detail=False, methods=["get"])
+    def low_stock(self, request):
+
+        products = self.get_queryset().filter(
+            is_active=True,
+            current_stock__lte=F("reorder_level")
+        ).exclude(current_stock__lte=0)
+
+        serializer = self.get_serializer(
+            products,
+            many=True
+        )
+
+        return Response(serializer.data)
+
+    @action(detail=True, methods=["post"])
+    def adjust_stock(self, request, pk=None):
+
+        product_id = pk
+
+        action_type = request.data.get("action")
+        quantity = request.data.get("quantity")
+        notes = request.data.get("notes", "").strip()
+        reference = request.data.get("reference", "").strip()
+
+        if action_type not in ["INCREASE", "DECREASE", "DAMAGE", "RETURN"]:
+            return Response(
+                {"error": "Invalid stock adjustment action."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            quantity = Decimal(str(quantity))
+
+            if not quantity.is_finite() or quantity <= 0:
+                raise ValueError
+
+        except (TypeError, ValueError, ArithmeticError):
+            return Response(
+                {"error": "Enter a valid quantity greater than zero."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not notes:
+            return Response(
+                {"error": "Please provide a reason for this stock movement."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        with transaction.atomic():
+
+            product = Product.objects.select_for_update().filter(
+                pk=product_id,
+                is_active=True
+            ).first()
+
+            if product is None:
+                return Response(
+                    {"error": "Product not found or inactive."},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            if action_type in ["DECREASE", "DAMAGE"]:
+
+                if product.current_stock < quantity:
+                    return Response(
+                        {
+                            "error": (
+                                "Insufficient stock. "
+                                f"Available quantity: {product.current_stock}"
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+                product.current_stock -= quantity
+
+            else:
+                product.current_stock += quantity
+
+            product.save(update_fields=["current_stock"])
+
+            movement_notes = f"{action_type}: {notes}"
+
+            StockMovement.objects.create(
+                product=product,
+                movement_type=(
+                    "RETURN" if action_type == "RETURN"
+                    else "DAMAGE" if action_type == "DAMAGE"
+                    else "ADJUSTMENT"
+                ),
+                quantity=quantity,
+                reference=reference,
+                notes=movement_notes
+            )
+
+        return Response({
+            "message": "Stock updated successfully.",
+            "product": product.name,
+            "current_stock": product.current_stock,
+            "unit": product.unit,
+        })
+
+    @action(detail=True, methods=["get"])
+    def movements(self, request, pk=None):
+
+        product = self.get_object()
+
+        movements = StockMovement.objects.filter(
+            product=product
+        ).order_by("-created_at")
+
+        serializer = StockMovementSerializer(
+            movements,
+            many=True
+        )
+
+        return Response(serializer.data)
+
+
+class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
+
+    queryset = StockMovement.objects.select_related(
+        "product"
+    ).all().order_by("-created_at")
+
+    serializer_class = StockMovementSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+
+        queryset = super().get_queryset()
+
+        product = self.request.query_params.get("product")
+        movement_type = self.request.query_params.get("type")
+        search = self.request.query_params.get("q")
+
+        if product:
+            queryset = queryset.filter(product_id=product)
+
+        if movement_type:
+            queryset = queryset.filter(
+                movement_type=movement_type.upper()
+            )
+
+        if search:
+            queryset = queryset.filter(
+                Q(product__name__icontains=search) |
+                Q(product__barcode__icontains=search) |
+                Q(reference__icontains=search) |
+                Q(notes__icontains=search)
             )
 
         return queryset

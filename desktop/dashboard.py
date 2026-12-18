@@ -11,6 +11,7 @@ from PySide6.QtSvg import QSvgRenderer
 
 from pos import POSPage
 from products import ProductsPage
+from inventory import InventoryPage
 from suppliers import SuppliersPage
 from notifications import Notification
 
@@ -207,6 +208,7 @@ class DashboardWindow(QMainWindow):
         main_layout.setSpacing(0)
 
         # SIDEBAR
+
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(235)
@@ -227,6 +229,7 @@ class DashboardWindow(QMainWindow):
 
         menu_label = QLabel("MAIN MENU")
         menu_label.setObjectName("menuLabel")
+
         sidebar_layout.addWidget(menu_label)
         sidebar_layout.addSpacing(8)
 
@@ -267,14 +270,17 @@ class DashboardWindow(QMainWindow):
         separator = QFrame()
         separator.setObjectName("sidebarSeparator")
         separator.setFrameShape(QFrame.HLine)
+
         sidebar_layout.addWidget(separator)
 
         user_caption = QLabel("LOGGED IN AS")
         user_caption.setObjectName("userCaption")
+
         sidebar_layout.addWidget(user_caption)
 
         username_label = QLabel(self.username)
         username_label.setObjectName("usernameLabel")
+
         sidebar_layout.addWidget(username_label)
 
         logout_button = QPushButton("Logout")
@@ -286,6 +292,7 @@ class DashboardWindow(QMainWindow):
         sidebar_layout.addWidget(logout_button)
 
         # MAIN CONTENT
+
         self.content_area = QFrame()
         self.content_area.setObjectName("contentArea")
 
@@ -313,11 +320,13 @@ class DashboardWindow(QMainWindow):
         main_layout.addWidget(self.content_area)
 
         # OVERVIEW
+
         overview_page = self.create_overview_page()
         self.stack.addWidget(overview_page)
         self.pages["Overview"] = overview_page
 
         # POS PAGE
+
         self.pos_page = POSPage(
             token=self.token,
             username=self.username
@@ -327,6 +336,7 @@ class DashboardWindow(QMainWindow):
         self.pages["Point of Sale"] = self.pos_page
 
         # PRODUCTS PAGE
+
         self.products_page = ProductsPage(
             token=self.token,
             username=self.username
@@ -335,7 +345,18 @@ class DashboardWindow(QMainWindow):
         self.stack.addWidget(self.products_page)
         self.pages["Products"] = self.products_page
 
+        # INVENTORY PAGE
+
+        self.inventory_page = InventoryPage(
+            token=self.token,
+            username=self.username
+        )
+
+        self.stack.addWidget(self.inventory_page)
+        self.pages["Inventory"] = self.inventory_page
+
         # SUPPLIERS PAGE
+
         self.suppliers_page = SuppliersPage(
             token=self.token,
             username=self.username
@@ -344,9 +365,9 @@ class DashboardWindow(QMainWindow):
         self.stack.addWidget(self.suppliers_page)
         self.pages["Suppliers"] = self.suppliers_page
 
-        # OTHER MODULES
+        # OTHER PLACEHOLDER MODULES
+
         remaining_pages = [
-            "Inventory",
             "Purchases",
             "Payments",
             "Expenses",
@@ -411,6 +432,7 @@ class DashboardWindow(QMainWindow):
         layout.addLayout(cards_layout)
 
         # SALES OVERVIEW
+
         sales_card = QFrame()
         sales_card.setObjectName("overviewCard")
 
@@ -432,6 +454,7 @@ class DashboardWindow(QMainWindow):
         layout.addWidget(sales_card)
 
         # QUICK ACTIONS
+
         actions_card = QFrame()
         actions_card.setObjectName("overviewCard")
 
@@ -471,6 +494,7 @@ class DashboardWindow(QMainWindow):
         layout.addWidget(actions_card)
 
         # RECENT ACTIVITY
+
         activity_card = QFrame()
         activity_card.setObjectName("overviewCard")
 
