@@ -1,21 +1,29 @@
-import requests
 from decimal import Decimal, InvalidOperation
 
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QWidget, QFrame, QLabel, QPushButton, QLineEdit,
-    QVBoxLayout, QHBoxLayout, QTableWidget,
-    QTableWidgetItem, QHeaderView, QMessageBox,
-    QDialog, QComboBox, QFormLayout, QDialogButtonBox,
-    QAbstractItemView, QSplitter
+    QAbstractItemView,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, QTimer, QSize
-from PySide6.QtGui import QKeySequence, QShortcut, QPixmap, QIcon
 
+from api_client import APIError, api_client
 from notifications import Notification
-
-
-API_URL = "http://127.0.0.1:8000/api/auth/pos/"
-MEDIA_BASE_URL = "http://127.0.0.1:8000"
 
 
 class POSPage(QWidget):
@@ -41,8 +49,7 @@ class POSPage(QWidget):
         self.processing_product = False
         self.processing_checkout = False
         self.searching_products = False
-
-        self.product_image_cache = {}
+        self._search_generation = 0
 
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
@@ -61,10 +68,6 @@ class POSPage(QWidget):
         self.update_sale_controls()
 
         QTimer.singleShot(100, self.start_new_sale)
-
-    # -------------------------------------------------
-    # STYLING
-    # -------------------------------------------------
 
     def apply_styles(self):
         self.setStyleSheet("""
@@ -320,10 +323,6 @@ class POSPage(QWidget):
         self.sale_label.style().polish(self.sale_label)
         self.sale_label.update()
 
-    # -------------------------------------------------
-    # RESPONSIVE LAYOUT
-    # -------------------------------------------------
-
     def resizeEvent(self, event):
         super().resizeEvent(event)
 
@@ -406,56 +405,19 @@ class POSPage(QWidget):
             if layout is not None:
                 layout.setSpacing(button_gap)
 
-    # -------------------------------------------------
-    # API HELPERS
-    # -------------------------------------------------
-
-    def api_headers(self):
-        return {"Authorization": f"Token {self.token}"}
-
-    def normalize_image_url(self, image_url):
-        if image_url.startswith("/"):
-            return MEDIA_BASE_URL + image_url
-        if not image_url.startswith("http"):
-            return MEDIA_BASE_URL + "/" + image_url
-        return image_url
-
-    def api_error_message(self, response):
-        try:
-            data = response.json()
-            if isinstance(data, dict):
-                return data.get("error") or data.get("detail") or str(data)
-            return str(data)
-        except ValueError:
-            return response.text or "Unexpected server error."
-
-    def show_error(self, error):
-        message = str(error)
-        if isinstance(error, requests.HTTPError) and error.response is not None:
-            message = self.api_error_message(error.response)
-        Notification.error(self, "POS Error", message)
-
-    def request_api(self, method, endpoint, **kwargs):
-        response = requests.request(
-            method,
-            API_URL + endpoint,
-            headers=self.api_headers(),
-            timeout=10,
-            **kwargs
-        )
-        response.raise_for_status()
-        return response.json()
-
-    # -------------------------------------------------
-    # INTERFACE
-    # -------------------------------------------------
+    def show_error(self, err):
+        if isinstance(err, APIError):
+            if err.kind == "auth":
+                return
+            Notification.error(self, "POS Error", err.message)
+            return
+        Notification.error(self, "POS Error", str(err))
 
     def build_interface(self):
         main = QVBoxLayout(self)
         main.setContentsMargins(0, 10, 0, 0)
         main.setSpacing(12)
 
-        # Compact register bar (DashboardWindow renders the main page title)
         header = QFrame()
         header.setObjectName("headerCard")
 
@@ -509,7 +471,6 @@ class POSPage(QWidget):
         content.setChildrenCollapsible(False)
         content.setHandleWidth(10)
 
-        # LEFT: PRODUCT SEARCH
         left = QFrame()
         left.setObjectName("panel")
 
@@ -619,7 +580,6 @@ class POSPage(QWidget):
         footer_hint.setWordWrap(True)
         left_layout.addWidget(footer_hint)
 
-        # RIGHT: CURRENT SALE
         right = QFrame()
         right.setObjectName("panel")
 
@@ -672,7 +632,6 @@ class POSPage(QWidget):
 
         right_layout.addWidget(self.cart_table, 1)
 
-        # SUMMARY CARD
         summary_frame = QFrame()
         summary_frame.setObjectName("summaryCard")
 
@@ -727,7 +686,6 @@ class POSPage(QWidget):
         summary_layout.addLayout(balance_row)
         right_layout.addWidget(summary_frame)
 
-        # ACTION BUTTONS
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
 
@@ -757,10 +715,6 @@ class POSPage(QWidget):
 
         QTimer.singleShot(100, self.adjust_responsive_layout)
 
-    # -------------------------------------------------
-    # SHORTCUTS
-    # -------------------------------------------------
-
     def setup_shortcuts(self):
         self.search_shortcut = QShortcut(QKeySequence("Ctrl+F"), self)
         self.search_shortcut.activated.connect(self.focus_search)
@@ -775,17 +729,12 @@ class POSPage(QWidget):
         self.search_input.setFocus()
         self.search_input.selectAll()
 
-    # -------------------------------------------------
-    # SALE CONTROLS
-    # -------------------------------------------------
-
     def update_sale_controls(self):
         active = self.sale_id is not None
 
         self.checkout_button.setEnabled(
             active and bool(self.cart) and not self.processing_checkout
         )
-        # Allow starting/retrying a sale only when no sale is active
         self.new_sale_button.setEnabled(
             not active and not self.starting_sale and not self.processing_checkout
         )
@@ -794,9 +743,16 @@ class POSPage(QWidget):
         )
         self.search_input.setEnabled(active)
 
-    # -------------------------------------------------
-    # START NEW SALE
-    # -------------------------------------------------
+    def _apply_sale_data(self, data):
+        if not isinstance(data, dict):
+            return
+        self.sale_id = data["id"]
+        self.sale_reference = data.get("reference", "")
+        self.sale_data = data
+        self.cart = data.get("items", [])
+        self.payments = data.get("payments", [])
+        self.set_sale_status(f"SALE: {self.sale_reference}", "active")
+        self.refresh_cart()
 
     def start_new_sale(self):
         if self.sale_id is not None or self.starting_sale:
@@ -806,35 +762,32 @@ class POSPage(QWidget):
         self.set_sale_status("STARTING SALE...", "loading")
         self.update_sale_controls()
 
-        try:
-            data = self.request_api("POST", "sales/")
-
-            self.sale_id = data["id"]
-            self.sale_reference = data.get("reference", "")
-            self.sale_data = data
-            self.cart = data.get("items", [])
-            self.payments = data.get("payments", [])
-
-            self.set_sale_status(f"SALE: {self.sale_reference}", "active")
-            self.refresh_cart()
+        def on_success(data):
+            self._apply_sale_data(data)
             self.focus_search()
 
-        except requests.RequestException as error:
+        def on_error(err: APIError):
             self.set_sale_status("SALE NOT STARTED", "error")
-            self.show_error(error)
+            self.show_error(err)
 
-        finally:
+        def on_finished():
             self.starting_sale = False
             self.update_sale_controls()
 
-    # -------------------------------------------------
-    # PRODUCT SEARCH
-    # -------------------------------------------------
+        api_client.post(
+            "/api/auth/pos/sales/",
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
 
     def on_search_text_changed(self, text):
         self.search_timer.stop()
 
         if not text.strip():
+            self._search_generation += 1
             self.product_results.setRowCount(0)
             self.results_count_label.setText("0 products")
             return
@@ -856,31 +809,25 @@ class POSPage(QWidget):
 
         self.search_timer.stop()
         self.searching_products = True
+        self._search_generation += 1
+        generation = self._search_generation
 
-        try:
-            products = self.request_api(
-                "GET", "products/", params={"q": query}
-            )
+        def on_success(products):
+            if generation != self._search_generation:
+                return
+
             if isinstance(products, dict):
                 products = products.get("results", [])
+            products = products if isinstance(products, list) else []
 
             self.product_results.setRowCount(0)
 
-            for product in products:
-                row = self.product_results.rowCount()
+            for row, product in enumerate(products):
                 self.product_results.insertRow(row)
 
                 image_item = QTableWidgetItem()
                 image_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-                image_url = product.get("image") or product.get("image_url")
-                thumbnail = self.load_product_thumbnail(image_url)
-
-                if thumbnail is not None:
-                    image_item.setIcon(QIcon(thumbnail))
-                else:
-                    image_item.setText("No image")
-
+                image_item.setText("No image")
                 self.product_results.setItem(row, 0, image_item)
 
                 name_item = QTableWidgetItem(product.get("name", ""))
@@ -909,6 +856,10 @@ class POSPage(QWidget):
 
                 self.product_results.setRowHeight(row, 80)
 
+                image_url = product.get("image") or product.get("image_url")
+                if image_url:
+                    self.load_product_thumbnail(image_url, row, generation)
+
             self.results_count_label.setText(f"{len(products)} products")
 
             if products:
@@ -927,50 +878,41 @@ class POSPage(QWidget):
                     self, "Product Search", "No matching products found."
                 )
 
-        except requests.RequestException as error:
-            self.show_error(error)
+        def on_error(err: APIError):
+            if generation == self._search_generation:
+                self.show_error(err)
 
-        finally:
-            self.searching_products = False
+        def on_finished():
+            if generation == self._search_generation:
+                self.searching_products = False
 
-    # -------------------------------------------------
-    # PRODUCT IMAGE
-    # -------------------------------------------------
+        api_client.get(
+            "/api/auth/pos/products/",
+            params={"q": query},
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
 
-    def load_product_thumbnail(self, image_url):
-        if not image_url:
-            return None
+    def load_product_thumbnail(self, image_url, row, generation):
+        def on_success(pixmap: QPixmap):
+            if generation != self._search_generation or row >= self.product_results.rowCount():
+                return
+            item = self.product_results.item(row, 0)
+            if item is None:
+                return
+            item.setText("")
+            item.setIcon(QIcon(pixmap))
 
-        full_url = self.normalize_image_url(image_url)
-        if full_url in self.product_image_cache:
-            return self.product_image_cache[full_url]
-
-        try:
-            response = requests.get(
-                full_url, headers=self.api_headers(), timeout=5
-            )
-            response.raise_for_status()
-
-            pixmap = QPixmap()
-            if not pixmap.loadFromData(response.content):
-                self.product_image_cache[full_url] = None
-                return None
-
-            thumbnail = pixmap.scaled(
-                72, 72,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation
-            )
-            self.product_image_cache[full_url] = thumbnail
-            return thumbnail
-
-        except requests.RequestException:
-            self.product_image_cache[full_url] = None
-            return None
-
-    # -------------------------------------------------
-    # ADD PRODUCT
-    # -------------------------------------------------
+        api_client.get_pixmap(
+            image_url,
+            size=72,
+            timeout=5,
+            owner=self,
+            on_success=on_success,
+        )
 
     def add_product_from_row(self, row, column):
         if self.processing_product:
@@ -999,67 +941,87 @@ class POSPage(QWidget):
         self.processing_product = True
         self.update_sale_controls()
 
-        try:
-            self.request_api(
-                "POST",
-                f"sales/{self.sale_id}/items/",
-                json={"barcode": barcode, "quantity": "1"}
-            )
-            self.load_sale()
+        def on_success(_data):
             self.search_input.clear()
+            self.load_sale()
             self.focus_search()
 
-        except requests.RequestException as error:
-            self.show_error(error)
+        def on_error(err: APIError):
+            self.show_error(err)
 
-        finally:
+        def on_finished():
             self.processing_product = False
             self.update_sale_controls()
             if self.sale_id is not None:
                 self.search_input.setFocus()
 
-    # -------------------------------------------------
-    # LOAD SALE
-    # -------------------------------------------------
+        api_client.post(
+            f"/api/auth/pos/sales/{self.sale_id}/items/",
+            json={"barcode": barcode, "quantity": "1"},
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
 
-    def load_sale(self):
+    def load_sale(self, on_complete=None):
         if self.sale_id is None:
+            if callable(on_complete):
+                on_complete()
             return
 
-        sale = self.request_api("GET", f"sales/{self.sale_id}/")
-        self.sale_data = sale
-        self.cart = sale.get("items", [])
-        self.payments = sale.get("payments", [])
-        self.refresh_cart()
+        def on_success(sale):
+            self._apply_sale_data(sale)
+            if callable(on_complete):
+                on_complete()
 
-    # -------------------------------------------------
-    # QUANTITY MANAGEMENT
-    # -------------------------------------------------
+        def on_error(err: APIError):
+            self.show_error(err)
+            if callable(on_complete):
+                on_complete()
+
+        api_client.get(
+            f"/api/auth/pos/sales/{self.sale_id}/",
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+        )
 
     def change_quantity(self, item_id, current_quantity, change):
-        if self.sale_id is None:
+        if self.sale_id is None or self.processing_product:
             return
 
         new_quantity = float(current_quantity) + change
         if new_quantity <= 0:
             return
 
-        try:
-            self.request_api(
-                "PATCH",
-                f"sales/{self.sale_id}/items/{item_id}/",
-                json={"quantity": str(new_quantity)}
-            )
-            self.load_sale()
-        except requests.RequestException as error:
-            self.show_error(error)
+        self.processing_product = True
+        self.update_sale_controls()
 
-    # -------------------------------------------------
-    # REMOVE CART ITEM
-    # -------------------------------------------------
+        def on_success(_data):
+            self.load_sale()
+
+        def on_error(err: APIError):
+            self.show_error(err)
+
+        def on_finished():
+            self.processing_product = False
+            self.update_sale_controls()
+
+        api_client.patch(
+            f"/api/auth/pos/sales/{self.sale_id}/items/{item_id}/",
+            json={"quantity": str(new_quantity)},
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
 
     def remove_cart_item(self, item_id, product_name):
-        if self.sale_id is None:
+        if self.sale_id is None or self.processing_product:
             return
 
         answer = Notification.question(
@@ -1071,18 +1033,27 @@ class POSPage(QWidget):
         if answer != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            self.request_api(
-                "DELETE",
-                f"sales/{self.sale_id}/items/{item_id}/"
-            )
-            self.load_sale()
-        except requests.RequestException as error:
-            self.show_error(error)
+        self.processing_product = True
+        self.update_sale_controls()
 
-    # -------------------------------------------------
-    # REFRESH CART
-    # -------------------------------------------------
+        def on_success(_data):
+            self.load_sale()
+
+        def on_error(err: APIError):
+            self.show_error(err)
+
+        def on_finished():
+            self.processing_product = False
+            self.update_sale_controls()
+
+        api_client.delete(
+            f"/api/auth/pos/sales/{self.sale_id}/items/{item_id}/",
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
 
     def refresh_cart(self):
         self.cart_table.setRowCount(0)
@@ -1184,10 +1155,6 @@ class POSPage(QWidget):
         self.update_sale_controls()
         QTimer.singleShot(0, self.adjust_responsive_layout)
 
-    # -------------------------------------------------
-    # CHECKOUT
-    # -------------------------------------------------
-
     def complete_sale(self):
         if self.sale_id is None:
             Notification.warning(
@@ -1205,10 +1172,6 @@ class POSPage(QWidget):
             return
 
         self.open_checkout_dialog()
-
-    # -------------------------------------------------
-    # PAYMENT DIALOG
-    # -------------------------------------------------
 
     def open_checkout_dialog(self):
         dialog = QDialog(self)
@@ -1398,57 +1361,57 @@ class POSPage(QWidget):
             )
             return
 
+        sale_id = self.sale_id
         self.processing_checkout = True
         self.update_sale_controls()
 
-        try:
-            self.request_api(
-                "POST",
-                f"sales/{self.sale_id}/payments/",
-                json={
-                    "method": method.currentText(),
-                    "amount": str(payment_amount),
-                    "reference": reference.text().strip(),
-                }
-            )
+        def on_payment_success(_data):
+            def after_reload():
+                if self.balance <= 0.009:
+                    self.finalize_sale()
+                else:
+                    self.processing_checkout = False
+                    self.update_sale_controls()
+                    Notification.success(
+                        self,
+                        f"Payment recorded successfully.\n\n"
+                        f"Remaining balance: KSh {self.balance:,.2f}\n\n"
+                        f"Click Complete Sale again to record the next payment.",
+                        title="Payment Recorded"
+                    )
 
-            self.load_sale()
+            self.load_sale(on_complete=after_reload)
 
-            if self.balance <= 0.009:
-                self.finalize_sale()
-            else:
-                Notification.success(
-                    self,
-                    f"Payment recorded successfully.\n\n"
-                    f"Remaining balance: KSh {self.balance:,.2f}\n\n"
-                    f"Click Complete Sale again to record the next payment.",
-                    title="Payment Recorded"
-                )
+        def on_payment_error(err: APIError):
+            self.show_error(err)
+            self.load_sale(on_complete=self._finish_checkout)
 
-        except requests.RequestException as error:
-            self.show_error(error)
-            try:
-                self.load_sale()
-            except requests.RequestException:
-                pass
+        api_client.post(
+            f"/api/auth/pos/sales/{sale_id}/payments/",
+            json={
+                "method": method.currentText(),
+                "amount": str(payment_amount),
+                "reference": reference.text().strip(),
+            },
+            timeout=10,
+            owner=self,
+            on_success=on_payment_success,
+            on_error=on_payment_error,
+        )
 
-        finally:
-            self.processing_checkout = False
-            self.update_sale_controls()
-
-    # -------------------------------------------------
-    # FINALIZE SALE
-    # -------------------------------------------------
+    def _finish_checkout(self):
+        self.processing_checkout = False
+        self.update_sale_controls()
 
     def finalize_sale(self):
         if self.sale_id is None:
+            self._finish_checkout()
             return
 
+        sale_id = self.sale_id
         completed_reference = self.sale_reference
 
-        try:
-            self.request_api("POST", f"sales/{self.sale_id}/complete/")
-
+        def on_success(_data):
             self.sale_id = None
             self.sale_reference = None
             self.cart = []
@@ -1467,7 +1430,6 @@ class POSPage(QWidget):
 
             self.set_sale_status("NO ACTIVE SALE", "idle")
             self.refresh_cart()
-            self.update_sale_controls()
 
             Notification.success(
                 self,
@@ -1477,5 +1439,17 @@ class POSPage(QWidget):
 
             self.start_new_sale()
 
-        except requests.RequestException as error:
-            self.show_error(error)
+        def on_error(err: APIError):
+            self.show_error(err)
+
+        def on_finished():
+            self._finish_checkout()
+
+        api_client.post(
+            f"/api/auth/pos/sales/{sale_id}/complete/",
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )

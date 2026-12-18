@@ -1,31 +1,42 @@
-import os
-import requests
-
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QMessageBox, QDialog, QFormLayout, QComboBox, QDoubleSpinBox,
-    QCheckBox, QFileDialog, QAbstractItemView, QFrame
+    QAbstractItemView,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QPixmap, QColor
 
+from api_client import APIError, api_client
 from categories import CategoriesDialog
 from notifications import Notification
 
 
-BASE_URL = "http://127.0.0.1:8000/api/inventory/"
-MEDIA_BASE_URL = "http://127.0.0.1:8000"
-
-
 class ProductForm(QDialog):
 
-    def __init__(self, token, product=None, parent=None):
+    def __init__(self, token=None, product=None, parent=None):
         super().__init__(parent)
 
         self.token = token
         self.product = product
         self.image_path = None
+        self._saving = False
+        self._initial_category_id = product.get("category") if product else None
+        self._initial_supplier_id = product.get("supplier") if product else None
 
         self.setWindowTitle("Edit Product" if product else "Add New Product")
         self.setMinimumWidth(500)
@@ -33,6 +44,9 @@ class ProductForm(QDialog):
         self.build_form()
         if product:
             self.load_product()
+
+        self.load_categories()
+        self.load_suppliers()
 
     def build_form(self):
         layout = QVBoxLayout(self)
@@ -54,6 +68,7 @@ class ProductForm(QDialog):
 
         self.category_input = QComboBox()
         self.supplier_input = QComboBox()
+        self.supplier_input.addItem("No Supplier", None)
 
         self.purchase_price = QDoubleSpinBox()
         self.purchase_price.setMaximum(999999999)
@@ -94,6 +109,7 @@ class ProductForm(QDialog):
         """)
 
         self.image_button = QPushButton("Choose Product Image")
+        self.image_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.image_button.clicked.connect(self.choose_image)
 
         image_layout = QVBoxLayout()
@@ -121,72 +137,83 @@ class ProductForm(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
 
-        cancel_button = QPushButton("Cancel")
-        cancel_button.setMinimumHeight(40)
-        cancel_button.clicked.connect(self.reject)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setMinimumHeight(40)
+        self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_button.clicked.connect(self.reject)
 
-        save_button = QPushButton("Save Product")
-        save_button.setObjectName("primaryButton")
-        save_button.setMinimumHeight(40)
-        save_button.clicked.connect(self.save_product)
+        self.save_button = QPushButton("Save Product")
+        self.save_button.setObjectName("primaryButton")
+        self.save_button.setMinimumHeight(40)
+        self.save_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_button.clicked.connect(self.save_product)
 
         buttons.addStretch()
-        buttons.addWidget(cancel_button)
-        buttons.addWidget(save_button)
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.save_button)
         layout.addLayout(buttons)
 
-        self.load_categories()
-        self.load_suppliers()
-
-    def api_headers(self):
-        return {"Authorization": f"Token {self.token}"}
-
     def load_categories(self):
-        try:
-            response = requests.get(
-                BASE_URL + "categories/", headers=self.api_headers(), timeout=10
-            )
-            response.raise_for_status()
-            categories = response.json()
-            if isinstance(categories, dict):
-                categories = categories.get("results", [])
+        api_client.get(
+            "/api/inventory/categories/",
+            timeout=10,
+            owner=self,
+            on_success=self._on_categories_loaded,
+            on_error=self._on_categories_error,
+        )
 
-            self.category_input.clear()
-            for category in categories:
-                self.category_input.addItem(category["name"], category["id"])
-        except requests.RequestException as error:
-            Notification.warning(self, "Categories", f"Could not load categories:\n{error}")
+    def _on_categories_loaded(self, data):
+        categories = data.get("results", []) if isinstance(data, dict) else data
+        categories = categories if isinstance(categories, list) else []
+
+        self.category_input.clear()
+        for category in categories:
+            self.category_input.addItem(category["name"], category["id"])
+
+        if self._initial_category_id is not None:
+            index = self.category_input.findData(self._initial_category_id)
+            if index >= 0:
+                self.category_input.setCurrentIndex(index)
+
+    def _on_categories_error(self, err: APIError):
+        if err.kind != "auth":
+            Notification.warning(
+                self, "Categories", f"Could not load categories:\n{err.message}"
+            )
 
     def load_suppliers(self):
+        api_client.get(
+            "/api/inventory/suppliers/",
+            timeout=10,
+            owner=self,
+            on_success=self._on_suppliers_loaded,
+            on_error=self._on_suppliers_error,
+        )
+
+    def _on_suppliers_loaded(self, data):
+        suppliers = data.get("results", []) if isinstance(data, dict) else data
+        suppliers = suppliers if isinstance(suppliers, list) else []
+
         self.supplier_input.clear()
         self.supplier_input.addItem("No Supplier", None)
-        try:
-            response = requests.get(
-                BASE_URL + "suppliers/", headers=self.api_headers(), timeout=10
-            )
-            response.raise_for_status()
-            suppliers = response.json()
-            if isinstance(suppliers, dict):
-                suppliers = suppliers.get("results", [])
+        for supplier in suppliers:
+            self.supplier_input.addItem(supplier["name"], supplier["id"])
 
-            for supplier in suppliers:
-                self.supplier_input.addItem(supplier["name"], supplier["id"])
-        except requests.RequestException as error:
-            Notification.warning(self, "Suppliers", f"Could not load suppliers:\n{error}")
+        if self._initial_supplier_id is not None:
+            index = self.supplier_input.findData(self._initial_supplier_id)
+            if index >= 0:
+                self.supplier_input.setCurrentIndex(index)
+
+    def _on_suppliers_error(self, err: APIError):
+        if err.kind != "auth":
+            Notification.warning(
+                self, "Suppliers", f"Could not load suppliers:\n{err.message}"
+            )
 
     def load_product(self):
         product = self.product
         self.name_input.setText(product.get("name", ""))
         self.barcode_input.setText(product.get("barcode") or "")
-
-        category_index = self.category_input.findData(product.get("category"))
-        if category_index >= 0:
-            self.category_input.setCurrentIndex(category_index)
-
-        supplier_index = self.supplier_input.findData(product.get("supplier"))
-        if supplier_index >= 0:
-            self.supplier_input.setCurrentIndex(supplier_index)
-
         self.purchase_price.setValue(float(product.get("purchase_price") or 0))
         self.selling_price.setValue(float(product.get("selling_price") or 0))
         self.stock_input.setValue(float(product.get("current_stock") or 0))
@@ -198,28 +225,24 @@ class ProductForm(QDialog):
             self.display_existing_image(product["image"])
 
     def display_existing_image(self, image_url):
-        try:
-            response = requests.get(self.get_image_url(image_url), timeout=10)
-            response.raise_for_status()
-            pixmap = QPixmap()
-            pixmap.loadFromData(response.content)
-            if not pixmap.isNull():
-                self.image_label.setPixmap(
-                    pixmap.scaled(
-                        100, 100,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-        except requests.RequestException:
-            self.image_label.setText("Unavailable")
+        self.image_label.setText("Loading...")
 
-    def get_image_url(self, image_url):
-        if image_url.startswith("/"):
-            return MEDIA_BASE_URL + image_url
-        if not image_url.startswith("http"):
-            return MEDIA_BASE_URL + "/" + image_url
-        return image_url
+        def on_success(pixmap: QPixmap):
+            if not self.image_path:
+                self.image_label.setPixmap(pixmap)
+
+        def on_error(_err: APIError):
+            if not self.image_path:
+                self.image_label.setText("Unavailable")
+
+        api_client.get_pixmap(
+            image_url,
+            size=100,
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+        )
 
     def choose_image(self):
         file_path, _ = QFileDialog.getOpenFileName(
@@ -227,22 +250,52 @@ class ProductForm(QDialog):
         )
         if not file_path:
             return
-        self.image_path = file_path
+
         pixmap = QPixmap(file_path)
+        if pixmap.isNull():
+            Notification.warning(self, "Image Error", "Selected file is not a valid image.")
+            return
+
+        self.image_path = file_path
         self.image_label.setPixmap(
             pixmap.scaled(
-                100, 100,
+                100,
+                100,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
 
+    def _set_saving(self, saving):
+        self._saving = saving
+        for widget in (
+            self.name_input,
+            self.barcode_input,
+            self.category_input,
+            self.supplier_input,
+            self.purchase_price,
+            self.selling_price,
+            self.stock_input,
+            self.reorder_input,
+            self.unit_input,
+            self.active_input,
+            self.image_button,
+            self.cancel_button,
+            self.save_button,
+        ):
+            widget.setEnabled(not saving)
+        self.save_button.setText("Saving..." if saving else "Save Product")
+
     def save_product(self):
+        if self._saving:
+            return
+
         name = self.name_input.text().strip()
         category_id = self.category_input.currentData()
 
         if not name:
             Notification.warning(self, "Validation", "Product name is required.")
+            self.name_input.setFocus()
             return
         if category_id is None:
             Notification.warning(self, "Validation", "Please select a category.")
@@ -261,67 +314,73 @@ class ProductForm(QDialog):
             "unit": self.unit_input.currentText().strip() or "pcs",
             "is_active": str(self.active_input.isChecked()).lower(),
         }
+        file_paths = {"image": self.image_path} if self.image_path else None
 
-        files = {}
-        opened_file = None
+        self._set_saving(True)
 
-        try:
-            if self.image_path:
-                opened_file = open(self.image_path, "rb")
-                files["image"] = (os.path.basename(self.image_path), opened_file)
+        if self.product:
+            api_client.patch(
+                f"/api/inventory/products/{self.product['id']}/",
+                data=data,
+                file_paths=file_paths,
+                timeout=30,
+                owner=self,
+                on_success=self._on_save_success,
+                on_error=self._on_save_error,
+                on_finished=self._on_save_finished,
+            )
+        else:
+            api_client.post(
+                "/api/inventory/products/",
+                data=data,
+                file_paths=file_paths,
+                timeout=30,
+                owner=self,
+                on_success=self._on_save_success,
+                on_error=self._on_save_error,
+                on_finished=self._on_save_finished,
+            )
 
-            if self.product:
-                response = requests.patch(
-                    BASE_URL + f"products/{self.product['id']}/",
-                    data=data, files=files or None, headers=self.api_headers(), timeout=30
-                )
-            else:
-                response = requests.post(
-                    BASE_URL + "products/",
-                    data=data, files=files or None, headers=self.api_headers(), timeout=30
-                )
+    def _on_save_success(self, _data):
+        if self.image_path:
+            api_client.clear_image_cache()
+        Notification.success(self, "Product saved successfully.", title="Success")
+        self.accept()
 
-            response.raise_for_status()
-            Notification.success(self, "Product saved successfully.", title="Success")
-            self.accept()
+    def _on_save_error(self, err: APIError):
+        if err.kind != "auth":
+            title = "Image Error" if err.kind == "file" else "Save Failed"
+            Notification.error(self, title, err.message)
 
-        except requests.RequestException as error:
-            message = str(error)
-            if error.response is not None:
-                try:
-                    message = str(error.response.json())
-                except ValueError:
-                    message = error.response.text
-            Notification.error(self, "Save Failed", message)
-        except OSError as error:
-            Notification.error(self, "Image Error", str(error))
-        finally:
-            if opened_file:
-                opened_file.close()
+    def _on_save_finished(self):
+        self._set_saving(False)
 
 
 class ProductsPage(QWidget):
 
-    def __init__(self, token, username="User", parent=None):
+    def __init__(self, token=None, username="User", parent=None):
         super().__init__(parent)
 
         self.token = token
         self.username = username
         self.products = []
+        self._load_generation = 0
+        self._deactivating = False
+
+        self.search_timer = QTimer(self)
+        self.search_timer.setSingleShot(True)
+        self.search_timer.setInterval(300)
+        self.search_timer.timeout.connect(self.load_products)
 
         self.setObjectName("pageRoot")
         self.build_interface()
         self.load_products()
-
-    def api_headers(self):
-        return {"Authorization": f"Token {self.token}"}
 
     def build_interface(self):
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(0, 10, 0, 0)
         main_layout.setSpacing(14)
 
-        # Toolbar card
         toolbar_card = QFrame()
         toolbar_card.setObjectName("toolbarCard")
         toolbar = QHBoxLayout(toolbar_card)
@@ -331,39 +390,45 @@ class ProductsPage(QWidget):
         self.search_input = QLineEdit()
         self.search_input.setPlaceholderText("Search by product name or barcode...")
         self.search_input.setMinimumHeight(40)
-        self.search_input.textChanged.connect(self.load_products)
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.textChanged.connect(self._on_search_changed)
+        self.search_input.returnPressed.connect(self.load_products)
 
-        refresh_button = QPushButton("Refresh")
-        refresh_button.setMinimumHeight(40)
-        refresh_button.clicked.connect(self.load_products)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setMinimumHeight(40)
+        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_button.clicked.connect(self.load_products)
 
-        add_button = QPushButton("+ Add Product")
-        add_button.setObjectName("primaryButton")
-        add_button.setMinimumHeight(40)
-        add_button.clicked.connect(self.add_product)
+        self.add_button = QPushButton("+ Add Product")
+        self.add_button.setObjectName("primaryButton")
+        self.add_button.setMinimumHeight(40)
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_button.clicked.connect(self.add_product)
 
-        edit_button = QPushButton("Edit")
-        edit_button.setMinimumHeight(40)
-        edit_button.clicked.connect(self.edit_product)
+        self.edit_button = QPushButton("Edit")
+        self.edit_button.setMinimumHeight(40)
+        self.edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.edit_button.clicked.connect(self.edit_product)
 
-        deactivate_button = QPushButton("Deactivate")
-        deactivate_button.setObjectName("dangerSoftButton")
-        deactivate_button.setMinimumHeight(40)
-        deactivate_button.clicked.connect(self.deactivate_product)
+        self.deactivate_button = QPushButton("Deactivate")
+        self.deactivate_button.setObjectName("dangerSoftButton")
+        self.deactivate_button.setMinimumHeight(40)
+        self.deactivate_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.deactivate_button.clicked.connect(self.deactivate_product)
 
-        categories_button = QPushButton("Categories")
-        categories_button.setMinimumHeight(40)
-        categories_button.clicked.connect(self.manage_categories)
+        self.categories_button = QPushButton("Categories")
+        self.categories_button.setMinimumHeight(40)
+        self.categories_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.categories_button.clicked.connect(self.manage_categories)
 
         toolbar.addWidget(self.search_input, 1)
-        toolbar.addWidget(refresh_button)
-        toolbar.addWidget(add_button)
-        toolbar.addWidget(edit_button)
-        toolbar.addWidget(deactivate_button)
-        toolbar.addWidget(categories_button)
+        toolbar.addWidget(self.refresh_button)
+        toolbar.addWidget(self.add_button)
+        toolbar.addWidget(self.edit_button)
+        toolbar.addWidget(self.deactivate_button)
+        toolbar.addWidget(self.categories_button)
         main_layout.addWidget(toolbar_card)
 
-        # Table card
         table_card = QFrame()
         table_card.setObjectName("tableCard")
         table_layout = QVBoxLayout(table_card)
@@ -385,7 +450,9 @@ class ProductsPage(QWidget):
 
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.table.setColumnWidth(0, 68)
 
         table_layout.addWidget(self.table)
         main_layout.addWidget(table_card, 1)
@@ -394,28 +461,61 @@ class ProductsPage(QWidget):
         self.status_label.setObjectName("statusLabel")
         main_layout.addWidget(self.status_label)
 
-    def load_products(self):
-        search = self.search_input.text().strip()
-        try:
-            response = requests.get(
-                BASE_URL + "products/",
-                params={"q": search}, headers=self.api_headers(), timeout=15
-            )
-            response.raise_for_status()
-            result = response.json()
-            self.products = result.get("results", []) if isinstance(result, dict) else result
-            self.populate_table()
-        except requests.RequestException as error:
-            self.status_label.setText(f"Could not load products: {error}")
+    def _on_search_changed(self):
+        self.search_timer.start()
 
-    def populate_table(self):
+    def load_products(self):
+        self.search_timer.stop()
+        self._load_generation += 1
+        generation = self._load_generation
+
+        search = self.search_input.text().strip()
+        params = {"q": search} if search else None
+
+        self.refresh_button.setEnabled(False)
+        self.refresh_button.setText("Loading...")
+        self.status_label.setText("Loading products...")
+
+        def on_success(result):
+            if generation != self._load_generation:
+                return
+            if isinstance(result, dict):
+                self.products = result.get("results", [])
+            elif isinstance(result, list):
+                self.products = result
+            else:
+                self.products = []
+            self.populate_table(generation)
+
+        def on_error(err: APIError):
+            if generation != self._load_generation:
+                return
+            if err.kind != "auth":
+                self.status_label.setText(f"Could not load products: {err.message}")
+
+        def on_finished():
+            if generation == self._load_generation:
+                self.refresh_button.setEnabled(True)
+                self.refresh_button.setText("Refresh")
+
+        api_client.get(
+            "/api/inventory/products/",
+            params=params,
+            timeout=15,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
+
+    def populate_table(self, generation):
         self.table.setRowCount(0)
         self.table.setRowCount(len(self.products))
 
         for row, product in enumerate(self.products):
             self.table.setItem(row, 0, QTableWidgetItem())
             if product.get("image"):
-                self.load_table_image(product["image"], row)
+                self.load_table_image(product["image"], row, generation)
 
             values = [
                 product.get("name", ""),
@@ -445,30 +545,23 @@ class ProductsPage(QWidget):
 
         self.status_label.setText(f"{len(self.products)} product(s) displayed")
 
-    def load_table_image(self, image_url, row):
-        try:
-            if image_url.startswith("/"):
-                image_url = MEDIA_BASE_URL + image_url
-            elif not image_url.startswith("http"):
-                image_url = MEDIA_BASE_URL + "/" + image_url
+    def load_table_image(self, image_url, row, generation):
+        def on_success(pixmap: QPixmap):
+            if generation != self._load_generation or row >= self.table.rowCount():
+                return
+            label = QLabel()
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setStyleSheet("background: transparent;")
+            label.setPixmap(pixmap)
+            self.table.setCellWidget(row, 0, label)
 
-            response = requests.get(image_url, timeout=10)
-            response.raise_for_status()
-            pixmap = QPixmap()
-            pixmap.loadFromData(response.content)
-            if not pixmap.isNull():
-                label = QLabel()
-                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                label.setPixmap(
-                    pixmap.scaled(
-                        48, 48,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-                self.table.setCellWidget(row, 0, label)
-        except requests.RequestException:
-            pass
+        api_client.get_pixmap(
+            image_url,
+            size=48,
+            timeout=10,
+            owner=self,
+            on_success=on_success,
+        )
 
     def selected_product(self):
         row = self.table.currentRow()
@@ -487,6 +580,9 @@ class ProductsPage(QWidget):
             self.load_products()
 
     def deactivate_product(self):
+        if self._deactivating:
+            return
+
         product = self.selected_product()
         if not product:
             return
@@ -504,22 +600,30 @@ class ProductsPage(QWidget):
         if confirm != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            response = requests.patch(
-                BASE_URL + f"products/{product['id']}/",
-                json={"is_active": False}, headers=self.api_headers(), timeout=15
-            )
-            response.raise_for_status()
+        self._deactivating = True
+        self.deactivate_button.setEnabled(False)
+
+        def on_success(_data):
             Notification.success(self, "Product deactivated successfully.", title="Success")
             self.load_products()
-        except requests.RequestException as error:
-            message = str(error)
-            if error.response is not None:
-                try:
-                    message = str(error.response.json())
-                except ValueError:
-                    message = error.response.text
-            Notification.error(self, "Error", message)
+
+        def on_error(err: APIError):
+            if err.kind != "auth":
+                Notification.error(self, "Error", err.message)
+
+        def on_finished():
+            self._deactivating = False
+            self.deactivate_button.setEnabled(True)
+
+        api_client.patch(
+            f"/api/inventory/products/{product['id']}/",
+            json={"is_active": False},
+            timeout=15,
+            owner=self,
+            on_success=on_success,
+            on_error=on_error,
+            on_finished=on_finished,
+        )
 
     def manage_categories(self):
         CategoriesDialog(token=self.token, parent=self).exec()

@@ -1,56 +1,36 @@
-import requests
-
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView,
-    QDialog, QFormLayout, QTextEdit, QAbstractItemView,
-    QFrame, QSizePolicy, QMessageBox
-)
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
+from api_client import APIError, api_client
 from notifications import Notification
-
-
-API_URL = "http://127.0.0.1:8000/api/inventory/suppliers/"
-
-
-def format_api_error(response):
-    try:
-        data = response.json()
-    except ValueError:
-        return response.text or f"Unexpected server error ({response.status_code})."
-
-    if isinstance(data, dict):
-        if "error" in data:
-            return str(data["error"])
-        if "detail" in data:
-            return str(data["detail"])
-
-        lines = []
-        for field, value in data.items():
-            label = str(field).replace("_", " ").title()
-            if isinstance(value, list):
-                message = ", ".join(str(v) for v in value)
-            else:
-                message = str(value)
-            lines.append(f"{label}: {message}")
-
-        return "\n".join(lines) if lines else str(data)
-
-    if isinstance(data, list):
-        return "\n".join(str(item) for item in data)
-
-    return str(data)
 
 
 class SupplierForm(QDialog):
 
-    def __init__(self, token, supplier=None, parent=None):
+    def __init__(self, token=None, supplier=None, parent=None):
         super().__init__(parent)
 
         self.token = token
         self.supplier = supplier
         self.supplier_id = supplier.get("id") if supplier else None
+        self._saving = False
 
         self.setWindowTitle(
             "Edit Supplier" if supplier else "Add New Supplier"
@@ -157,7 +137,26 @@ class SupplierForm(QDialog):
         self.txt_email.setText(self.supplier.get("email") or "")
         self.txt_address.setPlainText(self.supplier.get("address") or "")
 
+    def _set_saving(self, saving):
+        self._saving = saving
+        self.btn_save.setEnabled(not saving)
+        self.btn_cancel.setEnabled(not saving)
+        self.txt_name.setEnabled(not saving)
+        self.txt_contact.setEnabled(not saving)
+        self.txt_phone.setEnabled(not saving)
+        self.txt_email.setEnabled(not saving)
+        self.txt_address.setEnabled(not saving)
+        if saving:
+            self.btn_save.setText("Saving...")
+        else:
+            self.btn_save.setText(
+                "Update Supplier" if self.supplier_id else "Save Supplier"
+            )
+
     def save_supplier(self):
+        if self._saving:
+            return
+
         name = self.txt_name.text().strip()
 
         if not name:
@@ -177,51 +176,44 @@ class SupplierForm(QDialog):
             "address": self.txt_address.toPlainText().strip(),
         }
 
-        headers = {"Authorization": f"Token {self.token}"}
+        self._set_saving(True)
 
-        self.btn_save.setEnabled(False)
-        self.btn_cancel.setEnabled(False)
-
-        try:
-            if self.supplier_id:
-                response = requests.patch(
-                    f"{API_URL}{self.supplier_id}/",
-                    json=data,
-                    headers=headers,
-                    timeout=15
-                )
-            else:
-                response = requests.post(
-                    API_URL,
-                    json=data,
-                    headers=headers,
-                    timeout=15
-                )
-
-            if response.status_code in (200, 201):
-                Notification.success(
-                    self,
-                    "Supplier updated successfully."
-                    if self.supplier_id
-                    else "Supplier saved successfully."
-                )
-                self.accept()
-            else:
-                Notification.error(
-                    self,
-                    "Save Failed",
-                    f"Could not save supplier:\n{format_api_error(response)}"
-                )
-
-        except requests.RequestException as error:
-            Notification.error(
-                self,
-                "Connection Error",
-                f"Could not connect to the server:\n{error}"
+        if self.supplier_id:
+            api_client.patch(
+                f"/api/inventory/suppliers/{self.supplier_id}/",
+                json=data,
+                timeout=15,
+                owner=self,
+                on_success=self._on_save_success,
+                on_error=self._on_save_error,
+                on_finished=self._on_save_finished,
             )
-        finally:
-            self.btn_save.setEnabled(True)
-            self.btn_cancel.setEnabled(True)
+        else:
+            api_client.post(
+                "/api/inventory/suppliers/",
+                json=data,
+                timeout=15,
+                owner=self,
+                on_success=self._on_save_success,
+                on_error=self._on_save_error,
+                on_finished=self._on_save_finished,
+            )
+
+    def _on_save_success(self, _data):
+        Notification.success(
+            self,
+            "Supplier updated successfully."
+            if self.supplier_id
+            else "Supplier saved successfully."
+        )
+        self.accept()
+
+    def _on_save_error(self, err: APIError):
+        if err.kind != "auth":
+            Notification.error(self, "Save Failed", err.message)
+
+    def _on_save_finished(self):
+        self._set_saving(False)
 
     def apply_styles(self):
         self.setStyleSheet("""
@@ -305,6 +297,7 @@ class SuppliersPage(QWidget):
         self.token = token
         self.username = username
         self.suppliers = []
+        self._deleting = False
 
         self.setObjectName("pageRoot")
         self.setMinimumSize(820, 520)
@@ -318,7 +311,6 @@ class SuppliersPage(QWidget):
         main_layout.setContentsMargins(0, 10, 0, 0)
         main_layout.setSpacing(12)
 
-        # COMPACT HEADER BAR (DashboardWindow renders the main page title)
         header_card = QFrame()
         header_card.setObjectName("headerCard")
 
@@ -356,7 +348,6 @@ class SuppliersPage(QWidget):
 
         main_layout.addWidget(header_card)
 
-        # SEARCH TOOLBAR
         toolbar_card = QFrame()
         toolbar_card.setObjectName("toolbarCard")
 
@@ -385,7 +376,6 @@ class SuppliersPage(QWidget):
 
         main_layout.addWidget(toolbar_card)
 
-        # SUPPLIER TABLE
         table_card = QFrame()
         table_card.setObjectName("tableCard")
 
@@ -469,42 +459,39 @@ class SuppliersPage(QWidget):
                     self.table.setColumnWidth(5, 156)
 
     def load_suppliers(self):
-        headers = {"Authorization": f"Token {self.token}"}
         self.btn_refresh.setEnabled(False)
+        self.btn_refresh.setText("Loading...")
 
-        try:
-            response = requests.get(
-                API_URL,
-                headers=headers,
-                timeout=15
-            )
+        api_client.get(
+            "/api/inventory/suppliers/",
+            timeout=15,
+            owner=self,
+            on_success=self._on_suppliers_loaded,
+            on_error=self._on_suppliers_error,
+            on_finished=self._on_suppliers_finished,
+        )
 
-            if response.status_code == 200:
-                result = response.json()
+    def _on_suppliers_loaded(self, result):
+        if isinstance(result, dict):
+            self.suppliers = result.get("results", [])
+        elif isinstance(result, list):
+            self.suppliers = result
+        else:
+            self.suppliers = []
 
-                if isinstance(result, dict):
-                    self.suppliers = result.get("results", [])
-                elif isinstance(result, list):
-                    self.suppliers = result
-                else:
-                    self.suppliers = []
+        self.filter_suppliers()
 
-                self.filter_suppliers()
-            else:
-                Notification.warning(
-                    self,
-                    "Loading Failed",
-                    f"Could not load suppliers.\n{format_api_error(response)}"
-                )
+    def _on_suppliers_error(self, err: APIError):
+        if err.kind == "auth":
+            return
+        if err.kind in ("connection", "timeout", "unknown"):
+            Notification.error(self, err.title, err.message)
+        else:
+            Notification.warning(self, "Loading Failed", err.message)
 
-        except requests.RequestException as error:
-            Notification.error(
-                self,
-                "Connection Error",
-                f"Could not connect to the server:\n{error}"
-            )
-        finally:
-            self.btn_refresh.setEnabled(True)
+    def _on_suppliers_finished(self):
+        self.btn_refresh.setEnabled(True)
+        self.btn_refresh.setText("Refresh")
 
     def filter_suppliers(self):
         search_text = self.txt_search.text().strip().lower()
@@ -550,7 +537,6 @@ class SuppliersPage(QWidget):
                 item.setToolTip("" if text == "-" else text)
                 self.table.setItem(row, column, item)
 
-            # ACTION BUTTONS
             actions_widget = QWidget()
             actions_widget.setStyleSheet("background: transparent;")
 
@@ -619,6 +605,9 @@ class SuppliersPage(QWidget):
             self.load_suppliers()
 
     def delete_supplier(self, supplier):
+        if self._deleting:
+            return
+
         supplier_name = supplier.get("name", "this supplier")
 
         confirmation = Notification.question(
@@ -632,35 +621,30 @@ class SuppliersPage(QWidget):
         if confirmation != QMessageBox.StandardButton.Yes:
             return
 
-        headers = {"Authorization": f"Token {self.token}"}
+        self._deleting = True
+        api_client.delete(
+            f"/api/inventory/suppliers/{supplier['id']}/",
+            timeout=15,
+            owner=self,
+            on_success=self._on_delete_success,
+            on_error=self._on_delete_error,
+            on_finished=self._on_delete_finished,
+        )
 
-        try:
-            response = requests.delete(
-                f"{API_URL}{supplier['id']}/",
-                headers=headers,
-                timeout=15
-            )
+    def _on_delete_success(self, _data):
+        Notification.success(
+            self,
+            "Supplier deleted successfully.",
+            title="Deleted"
+        )
+        self.load_suppliers()
 
-            if response.status_code in (200, 204):
-                Notification.success(
-                    self,
-                    "Supplier deleted successfully.",
-                    title="Deleted"
-                )
-                self.load_suppliers()
-            else:
-                Notification.error(
-                    self,
-                    "Deletion Failed",
-                    f"Could not delete supplier.\n{format_api_error(response)}"
-                )
+    def _on_delete_error(self, err: APIError):
+        if err.kind != "auth":
+            Notification.error(self, "Deletion Failed", err.message)
 
-        except requests.RequestException as error:
-            Notification.error(
-                self,
-                "Connection Error",
-                f"Could not connect to the server:\n{error}"
-            )
+    def _on_delete_finished(self):
+        self._deleting = False
 
     def apply_styles(self):
         self.setStyleSheet("""

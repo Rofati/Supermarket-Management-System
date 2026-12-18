@@ -1,25 +1,33 @@
-import requests
-
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
-    QTableWidget, QTableWidgetItem, QHeaderView, QLineEdit,
-    QTextEdit, QMessageBox, QFormLayout, QAbstractItemView, QFrame
-)
 from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextEdit,
+    QVBoxLayout,
+)
 
+from api_client import APIError, api_client
 from notifications import Notification
-
-
-BASE_URL = "http://127.0.0.1:8000/api/inventory/"
 
 
 class CategoryForm(QDialog):
 
-    def __init__(self, token, category=None, parent=None):
+    def __init__(self, token=None, category=None, parent=None):
         super().__init__(parent)
 
         self.token = token
         self.category = category
+        self._saving = False
 
         self.setWindowTitle("Edit Category" if category else "Add Category")
         self.setMinimumWidth(440)
@@ -50,66 +58,85 @@ class CategoryForm(QDialog):
         buttons = QHBoxLayout()
         buttons.setSpacing(10)
 
-        cancel_button = QPushButton("Cancel")
-        cancel_button.setMinimumHeight(40)
-        cancel_button.clicked.connect(self.reject)
+        self.cancel_button = QPushButton("Cancel")
+        self.cancel_button.setMinimumHeight(40)
+        self.cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_button.clicked.connect(self.reject)
 
-        save_button = QPushButton("Save Category")
-        save_button.setObjectName("primaryButton")
-        save_button.setMinimumHeight(40)
-        save_button.clicked.connect(self.save_category)
+        self.save_button = QPushButton("Save Category")
+        self.save_button.setObjectName("primaryButton")
+        self.save_button.setMinimumHeight(40)
+        self.save_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_button.clicked.connect(self.save_category)
 
         buttons.addStretch()
-        buttons.addWidget(cancel_button)
-        buttons.addWidget(save_button)
+        buttons.addWidget(self.cancel_button)
+        buttons.addWidget(self.save_button)
         layout.addLayout(buttons)
 
         if category:
             self.name_input.setText(category.get("name", ""))
             self.description_input.setPlainText(category.get("description", ""))
 
-    def api_headers(self):
-        return {"Authorization": f"Token {self.token}"}
+    def _set_saving(self, saving):
+        self._saving = saving
+        self.save_button.setEnabled(not saving)
+        self.cancel_button.setEnabled(not saving)
+        self.name_input.setEnabled(not saving)
+        self.description_input.setEnabled(not saving)
+        self.save_button.setText("Saving..." if saving else "Save Category")
 
     def save_category(self):
+        if self._saving:
+            return
+
         name = self.name_input.text().strip()
         description = self.description_input.toPlainText().strip()
 
         if not name:
             Notification.warning(self, "Validation", "Category name is required.")
+            self.name_input.setFocus()
             return
 
         data = {"name": name, "description": description}
+        self._set_saving(True)
 
-        try:
-            if self.category:
-                response = requests.patch(
-                    BASE_URL + f"categories/{self.category['id']}/",
-                    json=data, headers=self.api_headers(), timeout=15
-                )
-            else:
-                response = requests.post(
-                    BASE_URL + "categories/",
-                    json=data, headers=self.api_headers(), timeout=15
-                )
+        if self.category:
+            api_client.patch(
+                f"/api/inventory/categories/{self.category['id']}/",
+                json=data,
+                timeout=15,
+                owner=self,
+                on_success=self._on_save_success,
+                on_error=self._on_save_error,
+                on_finished=self._on_save_finished,
+            )
+        else:
+            api_client.post(
+                "/api/inventory/categories/",
+                json=data,
+                timeout=15,
+                owner=self,
+                on_success=self._on_save_success,
+                on_error=self._on_save_error,
+                on_finished=self._on_save_finished,
+            )
 
-            response.raise_for_status()
-            Notification.success(self, "Category saved successfully.")
-            self.accept()
+    def _on_save_success(self, _data):
+        Notification.success(self, "Category saved successfully.")
+        self.accept()
 
-        except requests.RequestException as error:
-            message = str(error)
-            if error.response is not None:
-                try:
-                    message = str(error.response.json())
-                except ValueError:
-                    message = error.response.text
-            Notification.error(self, "Save Failed", message)
+    def _on_save_error(self, err: APIError):
+        if err.kind != "auth":
+            Notification.error(self, "Save Failed", err.message)
+
+    def _on_save_finished(self):
+        self._set_saving(False)
 
 
 class CategoriesDialog(QDialog):
 
-    def __init__(self, token, parent=None):
+    def __init__(self, token=None, parent=None):
         super().__init__(parent)
 
         self.token = token
@@ -120,9 +147,6 @@ class CategoriesDialog(QDialog):
 
         self.build_interface()
         self.load_categories()
-
-    def api_headers(self):
-        return {"Authorization": f"Token {self.token}"}
 
     def build_interface(self):
         layout = QVBoxLayout(self)
@@ -139,25 +163,29 @@ class CategoriesDialog(QDialog):
         toolbar.setContentsMargins(14, 10, 14, 10)
         toolbar.setSpacing(8)
 
-        add_button = QPushButton("+ Add Category")
-        add_button.setObjectName("primaryButton")
-        add_button.clicked.connect(self.add_category)
+        self.add_button = QPushButton("+ Add Category")
+        self.add_button.setObjectName("primaryButton")
+        self.add_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_button.clicked.connect(self.add_category)
 
-        edit_button = QPushButton("Edit Category")
-        edit_button.clicked.connect(self.edit_category)
+        self.edit_button = QPushButton("Edit Category")
+        self.edit_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.edit_button.clicked.connect(self.edit_category)
 
-        delete_button = QPushButton("Delete Category")
-        delete_button.setObjectName("dangerSoftButton")
-        delete_button.clicked.connect(self.delete_category)
+        self.delete_button = QPushButton("Delete Category")
+        self.delete_button.setObjectName("dangerSoftButton")
+        self.delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.delete_button.clicked.connect(self.delete_category)
 
-        refresh_button = QPushButton("Refresh")
-        refresh_button.clicked.connect(self.load_categories)
+        self.refresh_button = QPushButton("Refresh")
+        self.refresh_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.refresh_button.clicked.connect(self.load_categories)
 
-        toolbar.addWidget(add_button)
-        toolbar.addWidget(edit_button)
-        toolbar.addWidget(delete_button)
+        toolbar.addWidget(self.add_button)
+        toolbar.addWidget(self.edit_button)
+        toolbar.addWidget(self.delete_button)
         toolbar.addStretch()
-        toolbar.addWidget(refresh_button)
+        toolbar.addWidget(self.refresh_button)
         layout.addWidget(toolbar_card)
 
         table_card = QFrame()
@@ -188,28 +216,40 @@ class CategoriesDialog(QDialog):
         layout.addWidget(self.status_label)
 
     def load_categories(self):
-        try:
-            response = requests.get(
-                BASE_URL + "categories/", headers=self.api_headers(), timeout=15
-            )
-            response.raise_for_status()
-            result = response.json()
-            self.categories = result.get("results", []) if isinstance(result, dict) else result
+        self.refresh_button.setEnabled(False)
+        self.status_label.setText("Loading categories...")
 
-            self.table.setRowCount(len(self.categories))
-            for row, category in enumerate(self.categories):
-                values = [
-                    category.get("id", ""),
-                    category.get("name", ""),
-                    category.get("description", ""),
-                ]
-                for column, value in enumerate(values):
-                    self.table.setItem(row, column, QTableWidgetItem(str(value)))
+        api_client.get(
+            "/api/inventory/categories/",
+            timeout=15,
+            owner=self,
+            on_success=self._on_categories_loaded,
+            on_error=self._on_categories_error,
+            on_finished=lambda: self.refresh_button.setEnabled(True),
+        )
 
-            self.status_label.setText(f"{len(self.categories)} category(s) displayed")
+    def _on_categories_loaded(self, result):
+        if isinstance(result, dict):
+            self.categories = result.get("results", [])
+        elif isinstance(result, list):
+            self.categories = result
+        else:
+            self.categories = []
 
-        except requests.RequestException as error:
-            self.status_label.setText(f"Could not load categories: {error}")
+        self.table.setRowCount(len(self.categories))
+        for row, category in enumerate(self.categories):
+            values = [
+                category.get("id", ""),
+                category.get("name", ""),
+                category.get("description", ""),
+            ]
+            for column, value in enumerate(values):
+                self.table.setItem(row, column, QTableWidgetItem(str(value)))
+
+        self.status_label.setText(f"{len(self.categories)} category(s) displayed")
+
+    def _on_categories_error(self, err: APIError):
+        self.status_label.setText(f"Could not load categories: {err.message}")
 
     def selected_category(self):
         row = self.table.currentRow()
@@ -241,19 +281,20 @@ class CategoriesDialog(QDialog):
         if confirm != QMessageBox.StandardButton.Yes:
             return
 
-        try:
-            response = requests.delete(
-                BASE_URL + f"categories/{category['id']}/",
-                headers=self.api_headers(), timeout=15
-            )
-            response.raise_for_status()
-            Notification.success(self, "Category deleted successfully.")
-            self.load_categories()
-        except requests.RequestException as error:
-            message = str(error)
-            if error.response is not None:
-                try:
-                    message = str(error.response.json())
-                except ValueError:
-                    message = error.response.text
-            Notification.error(self, "Delete Failed", message)
+        self.delete_button.setEnabled(False)
+        api_client.delete(
+            f"/api/inventory/categories/{category['id']}/",
+            timeout=15,
+            owner=self,
+            on_success=self._on_delete_success,
+            on_error=self._on_delete_error,
+            on_finished=lambda: self.delete_button.setEnabled(True),
+        )
+
+    def _on_delete_success(self, _data):
+        Notification.success(self, "Category deleted successfully.")
+        self.load_categories()
+
+    def _on_delete_error(self, err: APIError):
+        if err.kind != "auth":
+            Notification.error(self, "Delete Failed", err.message)

@@ -1,5 +1,4 @@
 import keyring
-import requests
 from keyring.errors import KeyringError, PasswordDeleteError
 
 from PySide6.QtWidgets import (
@@ -11,16 +10,15 @@ from PySide6.QtCore import Qt, Signal, QByteArray, QSettings, QSize, QRectF
 from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPen, QPainterPath
 from PySide6.QtSvg import QSvgRenderer
 
+from api_client import APIError, api_client
 from notifications import Notification
 from theme import resource_path
 
 
-API_URL = "http://127.0.0.1:8000/api/auth/login/"
 KEYRING_SERVICE = "RA_Supermarket_Desktop"
 
 
 class TickCheckBox(QCheckBox):
-    """Custom checkbox that always draws a crisp white tick when checked."""
 
     def __init__(self, text="", parent=None):
         super().__init__(text, parent)
@@ -225,7 +223,6 @@ class LoginWindow(QWidget):
 
         root_layout.addStretch()
 
-        # Centered card container
         center_row = QHBoxLayout()
         center_row.addStretch()
 
@@ -297,7 +294,6 @@ class LoginWindow(QWidget):
         self.password_input.setMinimumHeight(46)
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
 
-        # Inline eye toggle inside the right edge of the password field
         self.toggle_password_action = self.password_input.addAction(
             self.eye_open_icon, QLineEdit.ActionPosition.TrailingPosition
         )
@@ -440,6 +436,9 @@ class LoginWindow(QWidget):
         self.settings.sync()
 
     def login(self):
+        if not self.login_button.isEnabled():
+            return
+
         username = self.username_input.text().strip()
         password = self.password_input.text()
 
@@ -451,60 +450,53 @@ class LoginWindow(QWidget):
 
         self.login_button.setEnabled(False)
         self.login_button.setText("AUTHENTICATING...")
-        data = None
+        self.username_input.setEnabled(False)
+        self.password_input.setEnabled(False)
 
-        try:
-            response = requests.post(
-                API_URL,
-                json={"username": username, "password": password},
-                timeout=10,
-            )
+        api_client.post(
+            "/api/auth/login/",
+            json={"username": username, "password": password},
+            auth=False,
+            owner=self,
+            on_success=lambda payload: self._on_login_success(payload, username, password),
+            on_error=self._on_login_error,
+            on_finished=self._on_login_finished,
+        )
 
-            if response.status_code == 200:
-                payload = response.json()
-                self.token = payload["token"]
-                self.username = payload["username"]
-                self.user_data = payload
-                data = payload
-            else:
-                try:
-                    error_message = response.json().get(
-                        "error", "Invalid username or password."
-                    )
-                except ValueError:
-                    error_message = f"Login failed (HTTP {response.status_code})."
-                Notification.warning(self, "Login Failed", error_message)
-
-        except requests.exceptions.Timeout:
-            Notification.warning(
-                self, "Connection Timeout",
-                "The server took too long to respond. Please try again."
-            )
-        except requests.exceptions.ConnectionError:
-            Notification.error(
-                self, "Connection Error",
-                "Cannot connect to the supermarket server.\n\nPlease ensure Django is running."
-            )
-        except requests.exceptions.RequestException as error:
-            Notification.error(self, "System Error", str(error))
-        except (ValueError, KeyError, AttributeError) as error:
-            print(f"[Login Parse Error] {error}")
+    def _on_login_success(self, payload, username, password):
+        if not isinstance(payload, dict) or "token" not in payload or "username" not in payload:
             Notification.error(
                 self, "Authentication Error",
                 "The server returned an invalid login response."
             )
-        finally:
-            self.login_button.setEnabled(True)
-            self.login_button.setText("LOGIN")
+            return
 
-        if data is not None:
-            self.save_credentials(username, password)
-            self.login_successful.emit(data)
+        self.token = payload["token"]
+        self.username = payload["username"]
+        self.user_data = payload
+
+        api_client.set_session(payload)
+        self.save_credentials(username, password)
+        self.login_successful.emit(payload)
+
+    def _on_login_error(self, err: APIError):
+        if err.kind in ("auth", "http", "timeout"):
+            title = "Login Failed" if err.kind in ("auth", "http") else err.title
+            Notification.warning(self, title, err.message)
+        else:
+            Notification.error(self, err.title, err.message)
+
+    def _on_login_finished(self):
+        self.login_button.setEnabled(True)
+        self.login_button.setText("LOGIN")
+        self.username_input.setEnabled(True)
+        self.password_input.setEnabled(True)
 
     def reset_form(self):
         self.token = None
         self.username = None
         self.user_data = None
+        api_client.clear_session()
 
         self.username_input.clear()
         self.password_input.clear()

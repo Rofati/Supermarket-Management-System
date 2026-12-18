@@ -1,24 +1,66 @@
+from decimal import Decimal, InvalidOperation
+
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QFrame, QStackedWidget,
     QMessageBox, QGridLayout
 )
-
 from PySide6.QtCore import Qt, Signal, QByteArray, QSize
 from PySide6.QtGui import QIcon, QPixmap, QPainter
 from PySide6.QtSvg import QSvgRenderer
 
+from api_client import api_client
+from inventory import InventoryPage
+from notifications import Notification
 from pos import POSPage
 from products import ProductsPage
-from inventory import InventoryPage
 from suppliers import SuppliersPage
-from notifications import Notification
 from theme import resource_path
 
 
 class DashboardWindow(QWidget):
 
     logout_requested = Signal()
+
+    MENU_ITEMS = [
+        "Overview",
+        "Point of Sale",
+        "Products",
+        "Inventory",
+        "Purchases",
+        "Suppliers",
+        "Payments",
+        "Expenses",
+        "Employees",
+        "Reports",
+        "Settings",
+    ]
+
+    ROLE_PERMISSIONS = {
+        "admin": set(MENU_ITEMS),
+        "manager": {
+            "Overview",
+            "Point of Sale",
+            "Products",
+            "Inventory",
+            "Purchases",
+            "Suppliers",
+            "Payments",
+            "Expenses",
+            "Reports",
+        },
+        "storekeeper": {
+            "Overview",
+            "Products",
+            "Inventory",
+            "Purchases",
+            "Suppliers",
+        },
+        "cashier": {
+            "Overview",
+            "Point of Sale",
+        },
+    }
 
     MENU_ICONS = {
         "Overview": """
@@ -157,11 +199,16 @@ class DashboardWindow(QWidget):
         super().__init__(parent)
 
         self.user_data = user_data or {}
-        self.token = self.user_data.get("token")
-        self.username = self.user_data.get("username", "User")
+        if self.user_data:
+            api_client.set_session(self.user_data)
+
+        self.token = api_client.token
+        self.username = api_client.username
 
         self.pages = {}
         self.menu_buttons = {}
+        self.stat_labels = {}
+        self.allowed_pages = self._resolve_allowed_pages()
 
         self.setObjectName("dashboardRoot")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -170,18 +217,23 @@ class DashboardWindow(QWidget):
         self.apply_styles()
         self.navigate("Overview")
 
-    # --------------------------------------------------
-    # ICON GENERATION
-    # --------------------------------------------------
+    def _has_explicit_role_info(self):
+        return any(
+            key in self.user_data and self.user_data.get(key) is not None
+            for key in ("role", "is_superuser", "is_staff")
+        )
+
+    def _resolve_allowed_pages(self):
+        if not self._has_explicit_role_info():
+            return set(self.MENU_ITEMS)
+        return set(self.ROLE_PERMISSIONS.get(api_client.role, {"Overview", "Point of Sale"}))
 
     def create_menu_icon(self, name):
         svg_data = self.MENU_ICONS.get(name)
-
         if not svg_data:
             return QIcon()
 
         renderer = QSvgRenderer(QByteArray(svg_data.strip().encode("utf-8")))
-
         pixmap = QPixmap(24, 24)
         pixmap.fill(Qt.GlobalColor.transparent)
 
@@ -191,16 +243,11 @@ class DashboardWindow(QWidget):
 
         return QIcon(pixmap)
 
-    # --------------------------------------------------
-    # MAIN INTERFACE
-    # --------------------------------------------------
-
     def setup_ui(self):
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # SIDEBAR
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
         self.sidebar.setFixedWidth(245)
@@ -209,7 +256,6 @@ class DashboardWindow(QWidget):
         sidebar_layout.setContentsMargins(15, 18, 15, 16)
         sidebar_layout.setSpacing(4)
 
-        # BRAND HEADER WITH LOGO
         brand_header = QHBoxLayout()
         brand_header.setContentsMargins(0, 0, 0, 0)
         brand_header.setSpacing(10)
@@ -263,21 +309,10 @@ class DashboardWindow(QWidget):
         sidebar_layout.addWidget(menu_label)
         sidebar_layout.addSpacing(4)
 
-        menu_items = [
-            "Overview",
-            "Point of Sale",
-            "Products",
-            "Inventory",
-            "Purchases",
-            "Suppliers",
-            "Payments",
-            "Expenses",
-            "Employees",
-            "Reports",
-            "Settings",
-        ]
+        for item in self.MENU_ITEMS:
+            if item not in self.allowed_pages:
+                continue
 
-        for item in menu_items:
             button = QPushButton(item)
             button.setObjectName("menuButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -306,6 +341,11 @@ class DashboardWindow(QWidget):
         username_label.setObjectName("usernameLabel")
         sidebar_layout.addWidget(username_label)
 
+        if self._has_explicit_role_info():
+            role_label = QLabel(api_client.role.upper())
+            role_label.setObjectName("roleBadge")
+            sidebar_layout.addWidget(role_label)
+
         logout_button = QPushButton("Logout")
         logout_button.setObjectName("logoutButton")
         logout_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -314,7 +354,6 @@ class DashboardWindow(QWidget):
         sidebar_layout.addSpacing(8)
         sidebar_layout.addWidget(logout_button)
 
-        # MAIN CONTENT
         self.content_area = QFrame()
         self.content_area.setObjectName("contentArea")
 
@@ -340,62 +379,6 @@ class DashboardWindow(QWidget):
         main_layout.addWidget(self.sidebar)
         main_layout.addWidget(self.content_area, 1)
 
-        # OVERVIEW
-        overview_page = self.create_overview_page()
-        self.stack.addWidget(overview_page)
-        self.pages["Overview"] = overview_page
-
-        # POS PAGE
-        self.pos_page = POSPage(
-            token=self.token,
-            username=self.username
-        )
-        self.stack.addWidget(self.pos_page)
-        self.pages["Point of Sale"] = self.pos_page
-
-        # PRODUCTS PAGE
-        self.products_page = ProductsPage(
-            token=self.token,
-            username=self.username
-        )
-        self.stack.addWidget(self.products_page)
-        self.pages["Products"] = self.products_page
-
-        # INVENTORY PAGE
-        self.inventory_page = InventoryPage(
-            token=self.token,
-            username=self.username
-        )
-        self.stack.addWidget(self.inventory_page)
-        self.pages["Inventory"] = self.inventory_page
-
-        # SUPPLIERS PAGE
-        self.suppliers_page = SuppliersPage(
-            token=self.token,
-            username=self.username
-        )
-        self.stack.addWidget(self.suppliers_page)
-        self.pages["Suppliers"] = self.suppliers_page
-
-        # OTHER PLACEHOLDER MODULES
-        remaining_pages = [
-            "Purchases",
-            "Payments",
-            "Expenses",
-            "Employees",
-            "Reports",
-            "Settings",
-        ]
-
-        for page_name in remaining_pages:
-            page = self.create_placeholder_page(page_name)
-            self.stack.addWidget(page)
-            self.pages[page_name] = page
-
-    # --------------------------------------------------
-    # OVERVIEW
-    # --------------------------------------------------
-
     def create_overview_page(self):
         page = QWidget()
         page.setObjectName("pageRoot")
@@ -410,13 +393,13 @@ class DashboardWindow(QWidget):
         cards_layout.setColumnStretch(1, 1)
 
         card_data = [
-            ("TOTAL SALES", "KSh 0.00", "Today's sales"),
-            ("TOTAL PRODUCTS", "0", "Registered products"),
-            ("LOW STOCK ITEMS", "0", "Require attention"),
-            ("TOTAL CUSTOMERS", "0", "Registered customers"),
+            ("total_sales", "TOTAL SALES", "KSh 0.00", "Today's sales"),
+            ("total_products", "TOTAL PRODUCTS", "0", "Registered products"),
+            ("low_stock", "LOW STOCK ITEMS", "0", "Require attention"),
+            ("stock_valuation", "STOCK VALUATION", "KSh 0.00", "Current inventory value"),
         ]
 
-        for index, (title, value, description) in enumerate(card_data):
+        for index, (key, title, value, description) in enumerate(card_data):
             card = QFrame()
             card.setObjectName("statCard")
 
@@ -437,11 +420,11 @@ class DashboardWindow(QWidget):
             card_layout.addWidget(value_label)
             card_layout.addWidget(description_label)
 
+            self.stat_labels[key] = value_label
             cards_layout.addWidget(card, index // 2, index % 2)
 
         layout.addLayout(cards_layout)
 
-        # SALES OVERVIEW
         sales_card = QFrame()
         sales_card.setObjectName("overviewCard")
 
@@ -460,7 +443,6 @@ class DashboardWindow(QWidget):
 
         layout.addWidget(sales_card)
 
-        # QUICK ACTIONS
         actions_card = QFrame()
         actions_card.setObjectName("overviewCard")
 
@@ -484,6 +466,8 @@ class DashboardWindow(QWidget):
         ]
 
         for text, page_name in quick_actions:
+            if page_name not in self.allowed_pages:
+                continue
             button = QPushButton(text)
             button.setObjectName("quickActionButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -495,7 +479,6 @@ class DashboardWindow(QWidget):
         actions_layout.addLayout(buttons_layout)
         layout.addWidget(actions_card)
 
-        # RECENT ACTIVITY
         activity_card = QFrame()
         activity_card.setObjectName("overviewCard")
 
@@ -519,9 +502,35 @@ class DashboardWindow(QWidget):
 
         return page
 
-    # --------------------------------------------------
-    # PLACEHOLDER MODULES
-    # --------------------------------------------------
+    def load_overview_stats(self):
+        api_client.get(
+            "/api/inventory/products/summary/",
+            owner=self,
+            on_success=self._apply_overview_stats,
+        )
+
+    def _apply_overview_stats(self, data):
+        if not isinstance(data, dict):
+            return
+
+        if "total_products" in self.stat_labels:
+            self.stat_labels["total_products"].setText(
+                str(data.get("total_products", 0))
+            )
+
+        if "low_stock" in self.stat_labels:
+            self.stat_labels["low_stock"].setText(
+                str(data.get("low_stock", 0))
+            )
+
+        if "stock_valuation" in self.stat_labels:
+            try:
+                valuation = Decimal(str(data.get("stock_valuation", 0)))
+                self.stat_labels["stock_valuation"].setText(
+                    f"KSh {valuation:,.2f}"
+                )
+            except (ValueError, TypeError, InvalidOperation):
+                pass
 
     def create_placeholder_page(self, page_name):
         page = QWidget()
@@ -543,15 +552,56 @@ class DashboardWindow(QWidget):
 
         return page
 
-    # --------------------------------------------------
-    # NAVIGATION
-    # --------------------------------------------------
+    def get_or_create_page(self, page_name):
+        if page_name in self.pages:
+            return self.pages[page_name], False
 
-    def navigate(self, page_name):
-        if page_name not in self.pages:
+        if page_name == "Overview":
+            page = self.create_overview_page()
+        elif page_name == "Point of Sale":
+            page = POSPage(token=self.token, username=self.username)
+            self.pos_page = page
+        elif page_name == "Products":
+            page = ProductsPage(token=self.token, username=self.username)
+            self.products_page = page
+        elif page_name == "Inventory":
+            page = InventoryPage(token=self.token, username=self.username)
+            self.inventory_page = page
+        elif page_name == "Suppliers":
+            page = SuppliersPage(token=self.token, username=self.username)
+            self.suppliers_page = page
+        else:
+            page = self.create_placeholder_page(page_name)
+
+        self.stack.addWidget(page)
+        self.pages[page_name] = page
+        return page, True
+
+    def refresh_page(self, page_name, page, newly_created):
+        if page_name == "Overview":
+            self.load_overview_stats()
             return
 
-        self.stack.setCurrentWidget(self.pages[page_name])
+        if newly_created or page_name == "Point of Sale":
+            return
+
+        for method_name in (
+            "refresh_data",
+            "load_products",
+            "load_inventory",
+            "load_suppliers",
+        ):
+            refresh_method = getattr(page, method_name, None)
+            if callable(refresh_method):
+                refresh_method()
+                return
+
+    def navigate(self, page_name):
+        if page_name not in self.allowed_pages:
+            return
+
+        page, newly_created = self.get_or_create_page(page_name)
+        self.stack.setCurrentWidget(page)
         self.page_title.setText(page_name)
         self.page_subtitle.setText(
             f"RA Supermarket Management System  /  {page_name}"
@@ -563,9 +613,7 @@ class DashboardWindow(QWidget):
             button.style().polish(button)
             button.update()
 
-    # --------------------------------------------------
-    # LOGOUT
-    # --------------------------------------------------
+        self.refresh_page(page_name, page, newly_created)
 
     def logout(self):
         reply = Notification.question(
@@ -579,10 +627,6 @@ class DashboardWindow(QWidget):
 
         if reply == QMessageBox.StandardButton.Yes:
             self.logout_requested.emit()
-
-    # --------------------------------------------------
-    # STYLING
-    # --------------------------------------------------
 
     def apply_styles(self):
         self.setStyleSheet("""
@@ -657,6 +701,13 @@ class DashboardWindow(QWidget):
                 color: #FFFFFF;
                 font-size: 14px;
                 font-weight: 700;
+            }
+
+            QLabel#roleBadge {
+                color: #93C5FD;
+                font-size: 10px;
+                font-weight: 700;
+                letter-spacing: 1px;
             }
 
             QPushButton#logoutButton {

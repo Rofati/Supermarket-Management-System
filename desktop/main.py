@@ -5,8 +5,10 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 from PySide6.QtGui import QFont, QIcon
 
-from login import LoginWindow
+from api_client import api_client
 from dashboard import DashboardWindow
+from login import LoginWindow
+from notifications import Notification
 from theme import APP_STYLESHEET, resource_path
 
 
@@ -15,7 +17,7 @@ class AppWindow(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle("RA Technologies | Supermarket Login")
+        self.setWindowTitle("RA Technologies Login")
         self.setMinimumSize(1024, 680)
         self.resize(1360, 820)
 
@@ -27,8 +29,14 @@ class AppWindow(QMainWindow):
         self.stack.addWidget(self.login_page)
 
         self.dashboard_page = None
+        self._handling_unauthorized = False
+
+        api_client.unauthorized.connect(self.handle_session_expired)
 
     def open_dashboard(self, user_data):
+        self._handling_unauthorized = False
+        api_client.set_session(user_data)
+
         if self.dashboard_page is not None:
             self.stack.removeWidget(self.dashboard_page)
             self.dashboard_page.deleteLater()
@@ -40,9 +48,23 @@ class AppWindow(QMainWindow):
         self.stack.setCurrentWidget(self.dashboard_page)
         self.setWindowTitle("RA Supermarket Management System")
 
+    def handle_session_expired(self):
+        if self.dashboard_page is None or self._handling_unauthorized:
+            return
+
+        self._handling_unauthorized = True
+        api_client.clear_session()
+        self.handle_logout()
+        Notification.warning(
+            self,
+            "Session Expired",
+            "Your session has expired. Please login again.",
+        )
+
     def handle_logout(self):
+        api_client.clear_session()
         self.stack.setCurrentWidget(self.login_page)
-        self.setWindowTitle("RA Technologies | Supermarket Login")
+        self.setWindowTitle("RA Technologies Login")
 
         if self.dashboard_page is not None:
             self.stack.removeWidget(self.dashboard_page)
