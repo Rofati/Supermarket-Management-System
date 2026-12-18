@@ -12,6 +12,7 @@ from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPen, QPainterPath
 from PySide6.QtSvg import QSvgRenderer
 
 from notifications import Notification
+from theme import resource_path
 
 
 API_URL = "http://127.0.0.1:8000/api/auth/login/"
@@ -243,8 +244,26 @@ class LoginWindow(QWidget):
         self.card.setGraphicsEffect(shadow)
 
         card_layout = QVBoxLayout(self.card)
-        card_layout.setContentsMargins(34, 36, 34, 30)
+        card_layout.setContentsMargins(34, 30, 34, 28)
         card_layout.setSpacing(12)
+
+        logo_path = resource_path("assets/logo.png")
+        logo_pixmap = QPixmap(logo_path)
+        if not logo_pixmap.isNull():
+            logo_label = QLabel()
+            logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            logo_label.setPixmap(
+                logo_pixmap.scaled(
+                    76,
+                    76,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            card_layout.addWidget(logo_label)
+            card_layout.addSpacing(4)
+        else:
+            print(f"[Logo Warning] Could not load login logo: {logo_path}")
 
         brand = QLabel("RA TECHNOLOGIES")
         brand.setObjectName("brand")
@@ -262,7 +281,7 @@ class LoginWindow(QWidget):
         card_layout.addSpacing(4)
         card_layout.addWidget(title)
         card_layout.addWidget(subtitle)
-        card_layout.addSpacing(22)
+        card_layout.addSpacing(18)
 
         username_label = QLabel("Username")
         username_label.setObjectName("fieldLabel")
@@ -432,6 +451,7 @@ class LoginWindow(QWidget):
 
         self.login_button.setEnabled(False)
         self.login_button.setText("AUTHENTICATING...")
+        data = None
 
         try:
             response = requests.post(
@@ -441,19 +461,18 @@ class LoginWindow(QWidget):
             )
 
             if response.status_code == 200:
-                data = response.json()
-                self.token = data["token"]
-                self.username = data["username"]
-                self.user_data = data
-                self.save_credentials(username, password)
-                self.login_successful.emit(data)
+                payload = response.json()
+                self.token = payload["token"]
+                self.username = payload["username"]
+                self.user_data = payload
+                data = payload
             else:
                 try:
                     error_message = response.json().get(
                         "error", "Invalid username or password."
                     )
                 except ValueError:
-                    error_message = "Unable to process login."
+                    error_message = f"Login failed (HTTP {response.status_code})."
                 Notification.warning(self, "Login Failed", error_message)
 
         except requests.exceptions.Timeout:
@@ -468,7 +487,8 @@ class LoginWindow(QWidget):
             )
         except requests.exceptions.RequestException as error:
             Notification.error(self, "System Error", str(error))
-        except (ValueError, KeyError, AttributeError):
+        except (ValueError, KeyError, AttributeError) as error:
+            print(f"[Login Parse Error] {error}")
             Notification.error(
                 self, "Authentication Error",
                 "The server returned an invalid login response."
@@ -476,6 +496,10 @@ class LoginWindow(QWidget):
         finally:
             self.login_button.setEnabled(True)
             self.login_button.setText("LOGIN")
+
+        if data is not None:
+            self.save_credentials(username, password)
+            self.login_successful.emit(data)
 
     def reset_form(self):
         self.token = None

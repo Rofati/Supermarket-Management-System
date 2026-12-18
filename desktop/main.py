@@ -1,11 +1,13 @@
+import ctypes
 import sys
+from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QIcon
 
 from login import LoginWindow
 from dashboard import DashboardWindow
-from theme import APP_STYLESHEET
+from theme import APP_STYLESHEET, resource_path
 
 
 class AppWindow(QMainWindow):
@@ -51,6 +53,14 @@ class AppWindow(QMainWindow):
 
 
 def main():
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "RATechnologies.RASupermarket.Desktop.1"
+            )
+        except Exception:
+            pass
+
     app = QApplication(sys.argv)
 
     app.setApplicationName("RA Supermarket")
@@ -58,7 +68,17 @@ def main():
     app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(APP_STYLESHEET)
 
+    logo_path = resource_path("assets/logo.png")
+    app_icon = QIcon()
+    if Path(logo_path).exists():
+        app_icon = QIcon(logo_path)
+        app.setWindowIcon(app_icon)
+    else:
+        print(f"[Logo Warning] File not found: {logo_path}")
+
     window = AppWindow()
+    if not app_icon.isNull():
+        window.setWindowIcon(app_icon)
     window.showMaximized()
 
     sys.exit(app.exec())

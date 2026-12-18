@@ -13,6 +13,7 @@ from products import ProductsPage
 from inventory import InventoryPage
 from suppliers import SuppliersPage
 from notifications import Notification
+from theme import resource_path
 
 
 class DashboardWindow(QWidget):
@@ -202,11 +203,46 @@ class DashboardWindow(QWidget):
         # SIDEBAR
         self.sidebar = QFrame()
         self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(235)
+        self.sidebar.setFixedWidth(245)
 
         sidebar_layout = QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(15, 20, 15, 16)
+        sidebar_layout.setContentsMargins(15, 18, 15, 16)
         sidebar_layout.setSpacing(4)
+
+        # BRAND HEADER WITH LOGO
+        brand_header = QHBoxLayout()
+        brand_header.setContentsMargins(0, 0, 0, 0)
+        brand_header.setSpacing(10)
+
+        logo_path = resource_path("assets/logo.png")
+        logo_pixmap = QPixmap(logo_path)
+        if not logo_pixmap.isNull():
+            logo_badge = QFrame()
+            logo_badge.setObjectName("sidebarLogoBadge")
+            logo_badge.setFixedSize(42, 42)
+
+            badge_layout = QVBoxLayout(logo_badge)
+            badge_layout.setContentsMargins(4, 4, 4, 4)
+            badge_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            logo_label = QLabel()
+            logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            logo_label.setPixmap(
+                logo_pixmap.scaled(
+                    34,
+                    34,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
+            badge_layout.addWidget(logo_label)
+            brand_header.addWidget(logo_badge)
+        else:
+            print(f"[Logo Warning] Could not load sidebar logo: {logo_path}")
+
+        brand_text_layout = QVBoxLayout()
+        brand_text_layout.setContentsMargins(0, 0, 0, 0)
+        brand_text_layout.setSpacing(2)
 
         brand = QLabel("RA SUPERMARKET")
         brand.setObjectName("brand")
@@ -214,8 +250,11 @@ class DashboardWindow(QWidget):
         subtitle = QLabel("MANAGEMENT SYSTEM")
         subtitle.setObjectName("brandSubtitle")
 
-        sidebar_layout.addWidget(brand)
-        sidebar_layout.addWidget(subtitle)
+        brand_text_layout.addWidget(brand)
+        brand_text_layout.addWidget(subtitle)
+        brand_header.addLayout(brand_text_layout, 1)
+
+        sidebar_layout.addLayout(brand_header)
         sidebar_layout.addSpacing(16)
 
         menu_label = QLabel("MAIN MENU")
@@ -555,17 +594,22 @@ class DashboardWindow(QWidget):
                 background-color: #111D32;
             }
 
+            QFrame#sidebarLogoBadge {
+                background-color: #FFFFFF;
+                border-radius: 9px;
+            }
+
             QLabel#brand {
                 color: #FFFFFF;
-                font-size: 20px;
+                font-size: 15px;
                 font-weight: 700;
-                letter-spacing: 1px;
+                letter-spacing: 0.6px;
             }
 
             QLabel#brandSubtitle {
                 color: #94A3B8;
                 font-size: 9px;
-                letter-spacing: 2px;
+                letter-spacing: 1.4px;
             }
 
             QLabel#menuLabel {

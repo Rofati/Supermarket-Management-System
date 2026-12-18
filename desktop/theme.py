@@ -1,4 +1,13 @@
+import sys
+from pathlib import Path
+
 from PySide6.QtCore import Qt
+
+
+def resource_path(relative_path: str) -> str:
+    """Resolve asset paths relative to the app folder (and PyInstaller builds later)."""
+    base_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    return str(base_path / relative_path)
 
 
 APP_STYLESHEET = """
