@@ -1,21 +1,134 @@
+import keyring
 import requests
+from keyring.errors import KeyringError, PasswordDeleteError
 
 from PySide6.QtWidgets import (
     QWidget, QFrame, QLabel, QLineEdit, QPushButton,
-    QVBoxLayout, QHBoxLayout, QCheckBox, QGraphicsDropShadowEffect
+    QVBoxLayout, QHBoxLayout, QCheckBox, QGraphicsDropShadowEffect,
+    QToolButton
 )
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import Qt, Signal, QByteArray, QSettings, QSize, QRectF
+from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPen, QPainterPath
+from PySide6.QtSvg import QSvgRenderer
 
 from notifications import Notification
 
 
 API_URL = "http://127.0.0.1:8000/api/auth/login/"
+KEYRING_SERVICE = "RA_Supermarket_Desktop"
+
+
+class TickCheckBox(QCheckBox):
+    """Custom checkbox that always draws a crisp white tick when checked."""
+
+    def __init__(self, text="", parent=None):
+        super().__init__(text, parent)
+        self._box_size = 18
+        self._spacing = 8
+        self._hovered = False
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def sizeHint(self):
+        fm = self.fontMetrics()
+        text_width = fm.horizontalAdvance(self.text())
+        height = max(self._box_size, fm.height()) + 6
+        width = self._box_size + self._spacing + text_width + 6
+        return QSize(width, height)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        box_y = (self.height() - self._box_size) / 2.0
+        box_rect = QRectF(1.0, box_y, self._box_size, self._box_size)
+
+        if self.isChecked():
+            fill = QColor("#1D4ED8") if self._hovered else QColor("#2563EB")
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(fill)
+            painter.drawRoundedRect(box_rect, 4.0, 4.0)
+
+            tick_path = QPainterPath()
+            tick_path.moveTo(box_rect.left() + 4.3, box_rect.top() + 9.3)
+            tick_path.lineTo(box_rect.left() + 7.6, box_rect.top() + 12.6)
+            tick_path.lineTo(box_rect.left() + 13.8, box_rect.top() + 5.8)
+
+            tick_pen = QPen(
+                QColor("#FFFFFF"),
+                2.2,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+            painter.setPen(tick_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(tick_path)
+        else:
+            border_color = QColor("#2563EB") if self._hovered else QColor("#94A3B8")
+            painter.setPen(QPen(border_color, 1.5))
+            painter.setBrush(QColor("#FFFFFF"))
+            painter.drawRoundedRect(
+                box_rect.adjusted(0.75, 0.75, -0.75, -0.75), 4.0, 4.0
+            )
+
+        text_rect = QRectF(
+            box_rect.right() + self._spacing,
+            0.0,
+            self.width() - (box_rect.right() + self._spacing),
+            float(self.height()),
+        )
+        painter.setPen(QColor("#334155"))
+        painter.drawText(
+            text_rect,
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            self.text(),
+        )
+        painter.end()
 
 
 class LoginWindow(QWidget):
 
     login_successful = Signal(dict)
+
+    EYE_OPEN_SVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"
+            fill="none" stroke="#64748B" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round"/>
+      <circle cx="12" cy="12" r="3"
+              fill="none" stroke="#64748B" stroke-width="1.8"/>
+    </svg>
+    """
+
+    EYE_OFF_SVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+      <path d="M17.9 17.9A10.7 10.7 0 0 1 12 19c-6.5 0-10-7-10-7a17.6 17.6 0 0 1 4.1-4.9"
+            fill="none" stroke="#64748B" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-2.5 3.4"
+            fill="none" stroke="#64748B" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"
+            fill="none" stroke="#64748B" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="3" y1="3" x2="21" y2="21"
+            stroke="#64748B" stroke-width="1.8"
+            stroke-linecap="round"/>
+    </svg>
+    """
 
     def __init__(self):
         super().__init__()
@@ -23,6 +136,11 @@ class LoginWindow(QWidget):
         self.token = None
         self.username = None
         self.user_data = None
+        self.password_visible = False
+
+        self.settings = QSettings("RA Technologies", "RA Supermarket")
+        self.eye_open_icon = self.create_svg_icon(self.EYE_OPEN_SVG)
+        self.eye_off_icon = self.create_svg_icon(self.EYE_OFF_SVG)
 
         self.setObjectName("pageRoot")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -56,6 +174,11 @@ class LoginWindow(QWidget):
                 font-size: 13px;
                 font-weight: 600;
             }
+            QLineEdit#passwordInput QToolButton {
+                background: transparent;
+                border: none;
+                padding: 0 6px;
+            }
             QPushButton#loginBtn {
                 background-color: #2563EB;
                 color: #FFFFFF;
@@ -79,6 +202,20 @@ class LoginWindow(QWidget):
         """)
 
         self.build_ui()
+        self.load_saved_credentials()
+
+    def create_svg_icon(self, svg_data, size=18):
+        renderer = QSvgRenderer(QByteArray(svg_data.strip().encode("utf-8")))
+        ratio = 2
+        pixmap = QPixmap(size * ratio, size * ratio)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+
+        pixmap.setDevicePixelRatio(ratio)
+        return QIcon(pixmap)
 
     def build_ui(self):
         root_layout = QVBoxLayout(self)
@@ -136,15 +273,32 @@ class LoginWindow(QWidget):
         password_label = QLabel("Password")
         password_label.setObjectName("fieldLabel")
         self.password_input = QLineEdit()
+        self.password_input.setObjectName("passwordInput")
         self.password_input.setPlaceholderText("Enter your password")
         self.password_input.setMinimumHeight(46)
         self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
 
+        # Inline eye toggle inside the right edge of the password field
+        self.toggle_password_action = self.password_input.addAction(
+            self.eye_open_icon, QLineEdit.ActionPosition.TrailingPosition
+        )
+        self.toggle_password_action.setToolTip("Show password")
+        self.toggle_password_action.triggered.connect(self.toggle_password)
+
+        eye_button = self.password_input.findChild(QToolButton)
+        if eye_button is not None:
+            eye_button.setCursor(Qt.CursorShape.PointingHandCursor)
+
         self.username_input.returnPressed.connect(self.password_input.setFocus)
         self.password_input.returnPressed.connect(self.login)
 
-        self.show_password = QCheckBox("Show password")
-        self.show_password.toggled.connect(self.toggle_password)
+        self.remember_me = TickCheckBox("Remember me")
+
+        remember_row = QHBoxLayout()
+        remember_row.setContentsMargins(0, 2, 0, 2)
+        remember_row.addStretch()
+        remember_row.addWidget(self.remember_me)
+        remember_row.addStretch()
 
         self.login_button = QPushButton("LOGIN")
         self.login_button.setObjectName("loginBtn")
@@ -161,8 +315,8 @@ class LoginWindow(QWidget):
         card_layout.addSpacing(6)
         card_layout.addWidget(password_label)
         card_layout.addWidget(self.password_input)
-        card_layout.addWidget(self.show_password)
-        card_layout.addSpacing(14)
+        card_layout.addLayout(remember_row)
+        card_layout.addSpacing(10)
         card_layout.addWidget(self.login_button)
         card_layout.addSpacing(12)
         card_layout.addWidget(footer)
@@ -183,10 +337,88 @@ class LoginWindow(QWidget):
 
         self.username_input.setFocus()
 
-    def toggle_password(self, checked):
-        self.password_input.setEchoMode(
-            QLineEdit.EchoMode.Normal if checked else QLineEdit.EchoMode.Password
-        )
+    def set_password_visible(self, visible):
+        self.password_visible = visible
+        if visible:
+            self.password_input.setEchoMode(QLineEdit.EchoMode.Normal)
+            self.toggle_password_action.setIcon(self.eye_off_icon)
+            self.toggle_password_action.setToolTip("Hide password")
+        else:
+            self.password_input.setEchoMode(QLineEdit.EchoMode.Password)
+            self.toggle_password_action.setIcon(self.eye_open_icon)
+            self.toggle_password_action.setToolTip("Show password")
+
+    def toggle_password(self):
+        self.set_password_visible(not self.password_visible)
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and self.focusWidget() is self.login_button
+            and self.login_button.isEnabled()
+        ):
+            self.login()
+            return
+        super().keyPressEvent(event)
+
+    def load_saved_credentials(self):
+        remember = str(self.settings.value("auth/remember_me", "0")).lower() in ("1", "true")
+        username = str(self.settings.value("auth/username", "") or "")
+
+        if remember and username:
+            try:
+                password = keyring.get_password(KEYRING_SERVICE, username)
+            except KeyringError as err:
+                print(f"[Keyring Load Error] {err}")
+                password = None
+
+            if password:
+                self.username_input.setText(username)
+                self.password_input.setText(password)
+                self.remember_me.setChecked(True)
+                self.login_button.setFocus()
+
+    def save_credentials(self, username, password):
+        prev_username = str(self.settings.value("auth/username", "") or "")
+
+        if prev_username and (
+            not self.remember_me.isChecked() or prev_username != username
+        ):
+            try:
+                keyring.delete_password(KEYRING_SERVICE, prev_username)
+            except (PasswordDeleteError, KeyringError):
+                pass
+
+        if self.remember_me.isChecked():
+            try:
+                keyring.set_password(KEYRING_SERVICE, username, password)
+                self.settings.setValue("auth/username", username)
+                self.settings.setValue("auth/remember_me", "1")
+                self.settings.sync()
+            except KeyringError as err:
+                print(f"[Keyring Save Error] {err}")
+                Notification.warning(
+                    self,
+                    "Save Failed",
+                    f"Could not save password to Windows Credential Manager:\n{err}"
+                )
+                self.settings.setValue("auth/remember_me", "0")
+                self.settings.sync()
+        else:
+            self.settings.remove("auth/username")
+            self.settings.setValue("auth/remember_me", "0")
+            self.settings.sync()
+
+    def clear_saved_credentials(self):
+        prev_username = str(self.settings.value("auth/username", "") or "")
+        if prev_username:
+            try:
+                keyring.delete_password(KEYRING_SERVICE, prev_username)
+            except (PasswordDeleteError, KeyringError):
+                pass
+        self.settings.remove("auth/username")
+        self.settings.setValue("auth/remember_me", "0")
+        self.settings.sync()
 
     def login(self):
         username = self.username_input.text().strip()
@@ -213,6 +445,7 @@ class LoginWindow(QWidget):
                 self.token = data["token"]
                 self.username = data["username"]
                 self.user_data = data
+                self.save_credentials(username, password)
                 self.login_successful.emit(data)
             else:
                 try:
@@ -251,5 +484,9 @@ class LoginWindow(QWidget):
 
         self.username_input.clear()
         self.password_input.clear()
-        self.show_password.setChecked(False)
-        self.username_input.setFocus()
+        self.set_password_visible(False)
+        self.remember_me.setChecked(False)
+
+        self.load_saved_credentials()
+        if not self.username_input.text():
+            self.username_input.setFocus()
