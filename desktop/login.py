@@ -1,15 +1,23 @@
 import keyring
 from keyring.errors import KeyringError, PasswordDeleteError
 
-from PySide6.QtWidgets import (
-    QWidget, QFrame, QLabel, QLineEdit, QPushButton,
-    QVBoxLayout, QHBoxLayout, QCheckBox, QGraphicsDropShadowEffect,
-    QToolButton
-)
-from PySide6.QtCore import Qt, Signal, QByteArray, QSettings, QSize, QRectF
-from PySide6.QtGui import QColor, QIcon, QPixmap, QPainter, QPen, QPainterPath
+from PySide6.QtCore import QByteArray, QRectF, QSettings, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+import endpoints
 from api_client import APIError, api_client
 from notifications import Notification
 from theme import resource_path
@@ -50,6 +58,8 @@ class TickCheckBox(QCheckBox):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():
+            painter.setOpacity(0.55)
 
         box_y = (self.height() - self._box_size) / 2.0
         box_rect = QRectF(1.0, box_y, self._box_size, self._box_size)
@@ -145,9 +155,6 @@ class LoginWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         self.setStyleSheet("""
-            QWidget#pageRoot {
-                background-color: #F3F6FB;
-            }
             QFrame#loginCard {
                 background-color: #FFFFFF;
                 border: 1px solid #E2E8F0;
@@ -220,7 +227,6 @@ class LoginWindow(QWidget):
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(24, 24, 24, 24)
         root_layout.setSpacing(0)
-
         root_layout.addStretch()
 
         center_row = QHBoxLayout()
@@ -233,7 +239,7 @@ class LoginWindow(QWidget):
         self.card.setObjectName("loginCard")
         self.card.setFixedWidth(420)
 
-        shadow = QGraphicsDropShadowEffect()
+        shadow = QGraphicsDropShadowEffect(self.card)
         shadow.setBlurRadius(35)
         shadow.setXOffset(0)
         shadow.setYOffset(8)
@@ -244,8 +250,7 @@ class LoginWindow(QWidget):
         card_layout.setContentsMargins(34, 30, 34, 28)
         card_layout.setSpacing(12)
 
-        logo_path = resource_path("assets/logo.png")
-        logo_pixmap = QPixmap(logo_path)
+        logo_pixmap = QPixmap(resource_path("assets/logo.png"))
         if not logo_pixmap.isNull():
             logo_label = QLabel()
             logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -259,8 +264,6 @@ class LoginWindow(QWidget):
             )
             card_layout.addWidget(logo_label)
             card_layout.addSpacing(4)
-        else:
-            print(f"[Logo Warning] Could not load login logo: {logo_path}")
 
         brand = QLabel("RA TECHNOLOGIES")
         brand.setObjectName("brand")
@@ -366,6 +369,13 @@ class LoginWindow(QWidget):
     def toggle_password(self):
         self.set_password_visible(not self.password_visible)
 
+    def _set_loading(self, loading):
+        self.login_button.setEnabled(not loading)
+        self.login_button.setText("AUTHENTICATING..." if loading else "LOGIN")
+        self.username_input.setEnabled(not loading)
+        self.password_input.setEnabled(not loading)
+        self.remember_me.setEnabled(not loading)
+
     def keyPressEvent(self, event):
         if (
             event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
@@ -376,6 +386,14 @@ class LoginWindow(QWidget):
             return
         super().keyPressEvent(event)
 
+    def _delete_saved_password(self, username):
+        if not username:
+            return
+        try:
+            keyring.delete_password(KEYRING_SERVICE, username)
+        except (PasswordDeleteError, KeyringError):
+            pass
+
     def load_saved_credentials(self):
         remember = str(self.settings.value("auth/remember_me", "0")).lower() in ("1", "true")
         username = str(self.settings.value("auth/username", "") or "")
@@ -383,8 +401,7 @@ class LoginWindow(QWidget):
         if remember and username:
             try:
                 password = keyring.get_password(KEYRING_SERVICE, username)
-            except KeyringError as err:
-                print(f"[Keyring Load Error] {err}")
+            except KeyringError:
                 password = None
 
             if password:
@@ -396,41 +413,30 @@ class LoginWindow(QWidget):
     def save_credentials(self, username, password):
         prev_username = str(self.settings.value("auth/username", "") or "")
 
-        if prev_username and (
-            not self.remember_me.isChecked() or prev_username != username
-        ):
-            try:
-                keyring.delete_password(KEYRING_SERVICE, prev_username)
-            except (PasswordDeleteError, KeyringError):
-                pass
+        if not self.remember_me.isChecked():
+            self.clear_saved_credentials()
+            return
 
-        if self.remember_me.isChecked():
-            try:
-                keyring.set_password(KEYRING_SERVICE, username, password)
-                self.settings.setValue("auth/username", username)
-                self.settings.setValue("auth/remember_me", "1")
-                self.settings.sync()
-            except KeyringError as err:
-                print(f"[Keyring Save Error] {err}")
-                Notification.warning(
-                    self,
-                    "Save Failed",
-                    f"Could not save password to Windows Credential Manager:\n{err}"
-                )
-                self.settings.setValue("auth/remember_me", "0")
-                self.settings.sync()
-        else:
-            self.settings.remove("auth/username")
+        if prev_username and prev_username != username:
+            self._delete_saved_password(prev_username)
+
+        try:
+            keyring.set_password(KEYRING_SERVICE, username, password)
+            self.settings.setValue("auth/username", username)
+            self.settings.setValue("auth/remember_me", "1")
+            self.settings.sync()
+        except KeyringError as err:
+            Notification.warning(
+                self,
+                "Save Failed",
+                f"Could not save password to system credential store:\n{err}",
+            )
             self.settings.setValue("auth/remember_me", "0")
             self.settings.sync()
 
     def clear_saved_credentials(self):
         prev_username = str(self.settings.value("auth/username", "") or "")
-        if prev_username:
-            try:
-                keyring.delete_password(KEYRING_SERVICE, prev_username)
-            except (PasswordDeleteError, KeyringError):
-                pass
+        self._delete_saved_password(prev_username)
         self.settings.remove("auth/username")
         self.settings.setValue("auth/remember_me", "0")
         self.settings.sync()
@@ -448,26 +454,24 @@ class LoginWindow(QWidget):
             )
             return
 
-        self.login_button.setEnabled(False)
-        self.login_button.setText("AUTHENTICATING...")
-        self.username_input.setEnabled(False)
-        self.password_input.setEnabled(False)
+        self._set_loading(True)
 
         api_client.post(
-            "/api/auth/login/",
+            endpoints.LOGIN,
             json={"username": username, "password": password},
             auth=False,
             owner=self,
             on_success=lambda payload: self._on_login_success(payload, username, password),
             on_error=self._on_login_error,
-            on_finished=self._on_login_finished,
+            on_finished=lambda: self._set_loading(False),
         )
 
     def _on_login_success(self, payload, username, password):
         if not isinstance(payload, dict) or "token" not in payload or "username" not in payload:
             Notification.error(
-                self, "Authentication Error",
-                "The server returned an invalid login response."
+                self,
+                "Authentication Error",
+                "The server returned an invalid login response.",
             )
             return
 
@@ -485,12 +489,6 @@ class LoginWindow(QWidget):
             Notification.warning(self, title, err.message)
         else:
             Notification.error(self, err.title, err.message)
-
-    def _on_login_finished(self):
-        self.login_button.setEnabled(True)
-        self.login_button.setText("LOGIN")
-        self.username_input.setEnabled(True)
-        self.password_input.setEnabled(True)
 
     def reset_form(self):
         self.token = None

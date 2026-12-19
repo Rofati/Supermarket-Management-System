@@ -1,7 +1,5 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -11,69 +9,47 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
-    QTableWidget,
-    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+import endpoints
 from api_client import APIError, api_client
+from async_helpers import BusyLock, RequestGuard, handle_api_error
+from formatters import extract_results
 from notifications import Notification
+from ui_widgets import (
+    DebouncedSearchBar,
+    FormDialog,
+    create_table,
+    make_table_item,
+    set_table_rows,
+)
 
 
-class SupplierForm(QDialog):
+class SupplierForm(FormDialog):
 
     def __init__(self, token=None, supplier=None, parent=None):
-        super().__init__(parent)
-
         self.token = token
         self.supplier = supplier
         self.supplier_id = supplier.get("id") if supplier else None
-        self._saving = False
 
-        self.setWindowTitle(
-            "Edit Supplier" if supplier else "Add New Supplier"
+        super().__init__(
+            title="Edit Supplier" if supplier else "Add New Supplier",
+            parent=parent,
+            submit_text="Update Supplier" if supplier else "Save Supplier",
+            busy_text="Saving...",
+            width=480,
+            subtitle=(
+                "Update supplier information."
+                if supplier
+                else "Enter the supplier's details below."
+            ),
         )
-        self.setMinimumSize(400, 440)
-        self.resize(520, 520)
+
         self.setSizeGripEnabled(True)
-        self.setModal(True)
-
-        self.setup_ui()
-        self.apply_styles()
-
-        if supplier:
-            self.load_supplier_data()
-
-    def setup_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
-
-        heading_box = QVBoxLayout()
-        heading_box.setSpacing(3)
-
-        heading = QLabel(
-            "Edit Supplier" if self.supplier else "Add New Supplier"
-        )
-        heading.setObjectName("dialogHeading")
-
-        subtitle = QLabel(
-            "Update supplier information."
-            if self.supplier
-            else "Enter the supplier's details below."
-        )
-        subtitle.setObjectName("dialogSubtitle")
-
-        heading_box.addWidget(heading)
-        heading_box.addWidget(subtitle)
-        layout.addLayout(heading_box)
-
-        form = QFormLayout()
-        form.setSpacing(13)
-        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft)
-        form.setFieldGrowthPolicy(
+        self.form_layout.setFieldGrowthPolicy(
             QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow
         )
 
@@ -83,52 +59,27 @@ class SupplierForm(QDialog):
         self.txt_email = QLineEdit()
         self.txt_address = QTextEdit()
 
-        self.txt_name.setMinimumHeight(40)
-        self.txt_contact.setMinimumHeight(40)
-        self.txt_phone.setMinimumHeight(40)
-        self.txt_email.setMinimumHeight(40)
+        for field, placeholder in (
+            (self.txt_name, "Enter supplier/business name"),
+            (self.txt_contact, "Contact person's name"),
+            (self.txt_phone, "Phone number"),
+            (self.txt_email, "Email address"),
+        ):
+            field.setMinimumHeight(40)
+            field.setPlaceholderText(placeholder)
+
         self.txt_address.setMinimumHeight(85)
         self.txt_address.setMaximumHeight(120)
-
-        self.txt_name.setPlaceholderText("Enter supplier/business name")
-        self.txt_contact.setPlaceholderText("Contact person's name")
-        self.txt_phone.setPlaceholderText("Phone number")
-        self.txt_email.setPlaceholderText("Email address")
         self.txt_address.setPlaceholderText("Physical address")
 
-        form.addRow("Supplier Name:", self.txt_name)
-        form.addRow("Contact Person:", self.txt_contact)
-        form.addRow("Phone:", self.txt_phone)
-        form.addRow("Email:", self.txt_email)
-        form.addRow("Address:", self.txt_address)
+        self.add_field("Supplier Name:", self.txt_name)
+        self.add_field("Contact Person:", self.txt_contact)
+        self.add_field("Phone:", self.txt_phone)
+        self.add_field("Email:", self.txt_email)
+        self.add_field("Address:", self.txt_address)
 
-        layout.addLayout(form)
-        layout.addStretch()
-
-        buttons = QHBoxLayout()
-        buttons.setSpacing(10)
-
-        self.btn_cancel = QPushButton("Cancel")
-        self.btn_save = QPushButton(
-            "Update Supplier" if self.supplier else "Save Supplier"
-        )
-
-        self.btn_cancel.setObjectName("cancelButton")
-        self.btn_save.setObjectName("saveButton")
-
-        self.btn_cancel.setMinimumHeight(42)
-        self.btn_save.setMinimumHeight(42)
-
-        self.btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        self.btn_cancel.clicked.connect(self.reject)
-        self.btn_save.clicked.connect(self.save_supplier)
-
-        buttons.addWidget(self.btn_cancel)
-        buttons.addWidget(self.btn_save)
-
-        layout.addLayout(buttons)
+        if supplier:
+            self.load_supplier_data()
 
     def load_supplier_data(self):
         self.txt_name.setText(self.supplier.get("name") or "")
@@ -137,38 +88,21 @@ class SupplierForm(QDialog):
         self.txt_email.setText(self.supplier.get("email") or "")
         self.txt_address.setPlainText(self.supplier.get("address") or "")
 
-    def _set_saving(self, saving):
-        self._saving = saving
-        self.btn_save.setEnabled(not saving)
-        self.btn_cancel.setEnabled(not saving)
-        self.txt_name.setEnabled(not saving)
-        self.txt_contact.setEnabled(not saving)
-        self.txt_phone.setEnabled(not saving)
-        self.txt_email.setEnabled(not saving)
-        self.txt_address.setEnabled(not saving)
-        if saving:
-            self.btn_save.setText("Saving...")
-        else:
-            self.btn_save.setText(
-                "Update Supplier" if self.supplier_id else "Save Supplier"
-            )
-
-    def save_supplier(self):
-        if self._saving:
-            return
-
+    def on_submit(self):
         name = self.txt_name.text().strip()
-
         if not name:
             Notification.warning(
                 self,
                 "Missing Information",
-                "Supplier name is required."
+                "Supplier name is required.",
             )
             self.txt_name.setFocus()
             return
 
-        data = {
+        if not self.start_saving():
+            return
+
+        payload = {
             "name": name,
             "contact_person": self.txt_contact.text().strip(),
             "phone": self.txt_phone.text().strip(),
@@ -176,117 +110,31 @@ class SupplierForm(QDialog):
             "address": self.txt_address.toPlainText().strip(),
         }
 
-        self._set_saving(True)
-
         if self.supplier_id:
-            api_client.patch(
-                f"/api/inventory/suppliers/{self.supplier_id}/",
-                json=data,
-                timeout=15,
-                owner=self,
-                on_success=self._on_save_success,
-                on_error=self._on_save_error,
-                on_finished=self._on_save_finished,
-            )
+            request_fn = api_client.patch
+            url = endpoints.supplier_detail(self.supplier_id)
         else:
-            api_client.post(
-                "/api/inventory/suppliers/",
-                json=data,
-                timeout=15,
-                owner=self,
-                on_success=self._on_save_success,
-                on_error=self._on_save_error,
-                on_finished=self._on_save_finished,
-            )
+            request_fn = api_client.post
+            url = endpoints.SUPPLIERS
+
+        request_fn(
+            url,
+            json=payload,
+            timeout=15,
+            owner=self,
+            on_success=self._on_save_success,
+            on_error=self.handle_save_error,
+            on_finished=self.finish_saving,
+        )
 
     def _on_save_success(self, _data):
         Notification.success(
             self,
             "Supplier updated successfully."
             if self.supplier_id
-            else "Supplier saved successfully."
+            else "Supplier saved successfully.",
         )
         self.accept()
-
-    def _on_save_error(self, err: APIError):
-        if err.kind != "auth":
-            Notification.error(self, "Save Failed", err.message)
-
-    def _on_save_finished(self):
-        self._set_saving(False)
-
-    def apply_styles(self):
-        self.setStyleSheet("""
-            QDialog {
-                background-color: #FFFFFF;
-                color: #172033;
-                font-family: "Segoe UI";
-            }
-
-            QLabel {
-                color: #334155;
-                font-size: 12px;
-                background: transparent;
-            }
-
-            QLabel#dialogHeading {
-                color: #172033;
-                font-size: 21px;
-                font-weight: 700;
-            }
-
-            QLabel#dialogSubtitle {
-                color: #64748B;
-                font-size: 12px;
-            }
-
-            QLineEdit, QTextEdit {
-                background-color: #F8FAFC;
-                color: #172033;
-                border: 1px solid #CBD5E1;
-                border-radius: 7px;
-                padding: 9px 11px;
-                font-size: 13px;
-                selection-background-color: #2563EB;
-                selection-color: #FFFFFF;
-            }
-
-            QLineEdit:focus, QTextEdit:focus {
-                border: 1px solid #2563EB;
-                background-color: #FFFFFF;
-            }
-
-            QPushButton {
-                border: none;
-                border-radius: 7px;
-                padding: 10px 16px;
-                font-size: 12px;
-                font-weight: 700;
-            }
-
-            QPushButton#cancelButton {
-                background-color: #E8EDF5;
-                color: #334155;
-            }
-
-            QPushButton#cancelButton:hover {
-                background-color: #DCE4EF;
-            }
-
-            QPushButton#saveButton {
-                background-color: #2563EB;
-                color: #FFFFFF;
-            }
-
-            QPushButton#saveButton:hover {
-                background-color: #1D4ED8;
-            }
-
-            QPushButton:disabled {
-                background-color: #E2E8F0;
-                color: #94A3B8;
-            }
-        """)
 
 
 class SuppliersPage(QWidget):
@@ -297,13 +145,44 @@ class SuppliersPage(QWidget):
         self.token = token
         self.username = username
         self.suppliers = []
-        self._deleting = False
+        self._load_guard = RequestGuard()
+        self._delete_lock = BusyLock()
 
         self.setObjectName("pageRoot")
         self.setMinimumSize(820, 520)
 
+        self.setStyleSheet("""
+            QLabel#countBadge {
+                background-color: #EFF6FF;
+                color: #1D4ED8;
+                padding: 5px 11px;
+                border-radius: 10px;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QPushButton#tableEditButton {
+                background-color: #2563EB;
+                color: #FFFFFF;
+                padding: 5px 7px;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QPushButton#tableEditButton:hover {
+                background-color: #1D4ED8;
+            }
+            QPushButton#tableDeleteButton {
+                background-color: #FEE2E2;
+                color: #B91C1C;
+                padding: 5px 7px;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QPushButton#tableDeleteButton:hover {
+                background-color: #FECACA;
+            }
+        """)
+
         self.setup_ui()
-        self.apply_styles()
         self.load_suppliers()
 
     def setup_ui(self):
@@ -312,7 +191,7 @@ class SuppliersPage(QWidget):
         main_layout.setSpacing(12)
 
         header_card = QFrame()
-        header_card.setObjectName("headerCard")
+        header_card.setObjectName("card")
 
         header_layout = QHBoxLayout(header_card)
         header_layout.setContentsMargins(16, 10, 16, 10)
@@ -324,9 +203,7 @@ class SuppliersPage(QWidget):
         title = QLabel("Supplier Directory")
         title.setObjectName("sectionTitle")
 
-        subtitle = QLabel(
-            "Manage your suppliers and their contact information."
-        )
+        subtitle = QLabel("Manage your suppliers and their contact information.")
         subtitle.setObjectName("muted")
 
         title_section.addWidget(title)
@@ -355,17 +232,14 @@ class SuppliersPage(QWidget):
         toolbar.setContentsMargins(14, 12, 14, 12)
         toolbar.setSpacing(10)
 
-        self.txt_search = QLineEdit()
-        self.txt_search.setObjectName("searchInput")
-        self.txt_search.setMinimumHeight(40)
-        self.txt_search.setClearButtonEnabled(True)
-        self.txt_search.setPlaceholderText(
-            "Search suppliers by name, contact person, phone, email or address..."
+        self.txt_search = DebouncedSearchBar(
+            placeholder="Search suppliers by name, contact person, phone, email or address...",
+            delay_ms=150,
         )
-        self.txt_search.textChanged.connect(self.filter_suppliers)
+        self.txt_search.setMinimumHeight(40)
+        self.txt_search.search_triggered.connect(self.filter_suppliers)
 
         self.btn_refresh = QPushButton("Refresh")
-        self.btn_refresh.setObjectName("secondaryButton")
         self.btn_refresh.setMinimumHeight(40)
         self.btn_refresh.setMinimumWidth(95)
         self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -383,62 +257,36 @@ class SuppliersPage(QWidget):
         table_layout.setContentsMargins(12, 12, 12, 12)
         table_layout.setSpacing(10)
 
-        self.table = QTableWidget()
-        self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels([
-            "SUPPLIER NAME",
-            "CONTACT PERSON",
-            "PHONE",
-            "EMAIL",
-            "ADDRESS",
-            "ACTIONS",
-        ])
-
-        self.table.setSelectionBehavior(
-            QAbstractItemView.SelectionBehavior.SelectRows
+        self.table = create_table(
+            [
+                "SUPPLIER NAME",
+                "CONTACT PERSON",
+                "PHONE",
+                "EMAIL",
+                "ADDRESS",
+                "ACTIONS",
+            ],
+            resize_modes={
+                2: QHeaderView.ResizeMode.Fixed,
+                5: QHeaderView.ResizeMode.Fixed,
+            },
+            row_height=54,
         )
-        self.table.setSelectionMode(
-            QAbstractItemView.SelectionMode.SingleSelection
-        )
-        self.table.setEditTriggers(
-            QAbstractItemView.EditTrigger.NoEditTriggers
-        )
-
         self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(54)
-
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
-
-        self.table.setColumnWidth(2, 145)
-        self.table.setColumnWidth(5, 156)
-
-        self.table.setAlternatingRowColors(True)
         self.table.setShowGrid(True)
         self.table.setWordWrap(False)
-
-        self.table.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded
-        )
-        self.table.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded
-        )
+        self.table.setColumnWidth(2, 145)
+        self.table.setColumnWidth(5, 156)
         self.table.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding,
         )
 
         table_layout.addWidget(self.table, 1)
 
         footer_layout = QHBoxLayout()
         self.lbl_count = QLabel("Total suppliers: 0")
-        self.lbl_count.setObjectName("countLabel")
+        self.lbl_count.setObjectName("statusLabel")
         footer_layout.addWidget(self.lbl_count)
         footer_layout.addStretch()
 
@@ -447,7 +295,6 @@ class SuppliersPage(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-
         if hasattr(self, "table"):
             available_width = self.table.viewport().width()
             if available_width > 0:
@@ -459,41 +306,36 @@ class SuppliersPage(QWidget):
                     self.table.setColumnWidth(5, 156)
 
     def load_suppliers(self):
+        generation = self._load_guard.next()
         self.btn_refresh.setEnabled(False)
         self.btn_refresh.setText("Loading...")
 
         api_client.get(
-            "/api/inventory/suppliers/",
+            endpoints.SUPPLIERS,
             timeout=15,
             owner=self,
-            on_success=self._on_suppliers_loaded,
-            on_error=self._on_suppliers_error,
-            on_finished=self._on_suppliers_finished,
+            on_success=lambda result: self._on_suppliers_loaded(generation, result),
+            on_error=lambda err: self._on_suppliers_error(generation, err),
+            on_finished=lambda: self._on_suppliers_finished(generation),
         )
 
-    def _on_suppliers_loaded(self, result):
-        if isinstance(result, dict):
-            self.suppliers = result.get("results", [])
-        elif isinstance(result, list):
-            self.suppliers = result
-        else:
-            self.suppliers = []
-
+    def _on_suppliers_loaded(self, generation, result):
+        if not self._load_guard.is_current(generation):
+            return
+        self.suppliers = extract_results(result)
         self.filter_suppliers()
 
-    def _on_suppliers_error(self, err: APIError):
-        if err.kind == "auth":
+    def _on_suppliers_error(self, generation, err: APIError):
+        if not self._load_guard.is_current(generation):
             return
-        if err.kind in ("connection", "timeout", "unknown"):
-            Notification.error(self, err.title, err.message)
-        else:
-            Notification.warning(self, "Loading Failed", err.message)
+        handle_api_error(self, "Loading Failed", err)
 
-    def _on_suppliers_finished(self):
-        self.btn_refresh.setEnabled(True)
-        self.btn_refresh.setText("Refresh")
+    def _on_suppliers_finished(self, generation):
+        if self._load_guard.is_current(generation):
+            self.btn_refresh.setEnabled(True)
+            self.btn_refresh.setText("Refresh")
 
-    def filter_suppliers(self):
+    def filter_suppliers(self, _text=None):
         search_text = self.txt_search.text().strip().lower()
 
         if not search_text:
@@ -512,13 +354,47 @@ class SuppliersPage(QWidget):
 
         self.display_suppliers(filtered, is_filtered=bool(search_text))
 
+    def _create_actions_cell(self, supplier):
+        actions_widget = QWidget()
+        actions_widget.setStyleSheet("background: transparent;")
+
+        actions_layout = QHBoxLayout(actions_widget)
+        actions_layout.setContentsMargins(4, 4, 4, 4)
+        actions_layout.setSpacing(5)
+
+        btn_edit = QPushButton("Edit")
+        btn_delete = QPushButton("Delete")
+
+        btn_edit.setObjectName("tableEditButton")
+        btn_delete.setObjectName("tableDeleteButton")
+
+        for btn, min_width, tip in (
+            (btn_edit, 48, "Edit supplier"),
+            (btn_delete, 58, "Delete supplier"),
+        ):
+            btn.setMinimumHeight(30)
+            btn.setMinimumWidth(min_width)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.setToolTip(tip)
+
+        btn_edit.clicked.connect(
+            lambda checked=False, s=supplier: self.edit_supplier(s)
+        )
+        btn_delete.clicked.connect(
+            lambda checked=False, s=supplier: self.delete_supplier(s)
+        )
+
+        actions_layout.addWidget(btn_edit)
+        actions_layout.addWidget(btn_delete)
+        return actions_widget
+
     def display_suppliers(self, suppliers, is_filtered=False):
-        self.table.setRowCount(0)
+        self.table.clearContents()
+        left_align = Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft
+        rows = []
 
         for supplier in suppliers:
-            row = self.table.rowCount()
-            self.table.insertRow(row)
-
             values = [
                 supplier.get("name") or "",
                 supplier.get("contact_person") or "-",
@@ -526,61 +402,19 @@ class SuppliersPage(QWidget):
                 supplier.get("email") or "-",
                 supplier.get("address") or "-",
             ]
-
-            for column, value in enumerate(values):
+            row_items = []
+            for value in values:
                 text = str(value)
-                item = QTableWidgetItem(text)
-                item.setTextAlignment(
-                    Qt.AlignmentFlag.AlignVCenter
-                    | Qt.AlignmentFlag.AlignLeft
-                )
+                item = make_table_item(text, align=left_align)
                 item.setToolTip("" if text == "-" else text)
-                self.table.setItem(row, column, item)
+                row_items.append(item)
+            row_items.append(make_table_item(""))
+            rows.append(row_items)
 
-            actions_widget = QWidget()
-            actions_widget.setStyleSheet("background: transparent;")
+        set_table_rows(self.table, rows, row_data=suppliers)
 
-            actions_layout = QHBoxLayout(actions_widget)
-            actions_layout.setContentsMargins(4, 4, 4, 4)
-            actions_layout.setSpacing(5)
-
-            btn_edit = QPushButton("Edit")
-            btn_delete = QPushButton("Delete")
-
-            btn_edit.setObjectName("editButton")
-            btn_delete.setObjectName("dangerSoftButton")
-
-            btn_edit.setMinimumHeight(30)
-            btn_delete.setMinimumHeight(30)
-            btn_edit.setMinimumWidth(48)
-            btn_delete.setMinimumWidth(58)
-
-            btn_edit.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn_delete.setCursor(Qt.CursorShape.PointingHandCursor)
-
-            btn_edit.setSizePolicy(
-                QSizePolicy.Policy.Expanding,
-                QSizePolicy.Policy.Fixed
-            )
-            btn_delete.setSizePolicy(
-                QSizePolicy.Policy.Expanding,
-                QSizePolicy.Policy.Fixed
-            )
-
-            btn_edit.setToolTip("Edit supplier")
-            btn_delete.setToolTip("Delete supplier")
-
-            btn_edit.clicked.connect(
-                lambda checked=False, s=supplier: self.edit_supplier(s)
-            )
-            btn_delete.clicked.connect(
-                lambda checked=False, s=supplier: self.delete_supplier(s)
-            )
-
-            actions_layout.addWidget(btn_edit)
-            actions_layout.addWidget(btn_delete)
-
-            self.table.setCellWidget(row, 5, actions_widget)
+        for row, supplier in enumerate(suppliers):
+            self.table.setCellWidget(row, 5, self._create_actions_cell(supplier))
             self.table.setRowHeight(row, 54)
 
         shown = len(suppliers)
@@ -595,243 +429,47 @@ class SuppliersPage(QWidget):
             self.lbl_count_badge.setText(f"{total} {unit}")
 
     def add_supplier(self):
-        dialog = SupplierForm(self.token, parent=self)
-        if dialog.exec():
+        if SupplierForm(self.token, parent=self).exec():
             self.load_suppliers()
 
     def edit_supplier(self, supplier):
-        dialog = SupplierForm(self.token, supplier=supplier, parent=self)
-        if dialog.exec():
+        if SupplierForm(self.token, supplier=supplier, parent=self).exec():
             self.load_suppliers()
 
     def delete_supplier(self, supplier):
-        if self._deleting:
+        if self._delete_lock.is_busy:
             return
 
         supplier_name = supplier.get("name", "this supplier")
-
         confirmation = Notification.question(
             self,
             "Confirm Deletion",
             f"Are you sure you want to delete {supplier_name}?\n\n"
             "Products linked to this supplier will remain in the "
-            "system, but their supplier association will be cleared."
+            "system, but their supplier association will be cleared.",
         )
-
         if confirmation != QMessageBox.StandardButton.Yes:
             return
 
-        self._deleting = True
+        if not self._delete_lock.start():
+            return
+
         api_client.delete(
-            f"/api/inventory/suppliers/{supplier['id']}/",
+            endpoints.supplier_detail(supplier["id"]),
             timeout=15,
             owner=self,
             on_success=self._on_delete_success,
             on_error=self._on_delete_error,
-            on_finished=self._on_delete_finished,
+            on_finished=self._delete_lock.finish,
         )
 
     def _on_delete_success(self, _data):
         Notification.success(
             self,
             "Supplier deleted successfully.",
-            title="Deleted"
+            title="Deleted",
         )
         self.load_suppliers()
 
     def _on_delete_error(self, err: APIError):
-        if err.kind != "auth":
-            Notification.error(self, "Deletion Failed", err.message)
-
-    def _on_delete_finished(self):
-        self._deleting = False
-
-    def apply_styles(self):
-        self.setStyleSheet("""
-            QWidget#pageRoot {
-                background-color: #F3F6FB;
-                color: #172033;
-                font-family: "Segoe UI";
-                font-size: 13px;
-            }
-
-            QFrame#headerCard,
-            QFrame#toolbarCard,
-            QFrame#tableCard {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 10px;
-            }
-
-            QLabel#sectionTitle {
-                color: #172033;
-                font-size: 15px;
-                font-weight: 700;
-                background: transparent;
-            }
-
-            QLabel#muted {
-                color: #64748B;
-                font-size: 12px;
-                background: transparent;
-            }
-
-            QLabel#countBadge {
-                background-color: #EFF6FF;
-                color: #1D4ED8;
-                padding: 5px 11px;
-                border-radius: 10px;
-                font-size: 11px;
-                font-weight: 700;
-            }
-
-            QLineEdit {
-                background-color: #F8FAFC;
-                color: #172033;
-                border: 1px solid #CBD5E1;
-                border-radius: 7px;
-                padding: 9px 12px;
-                font-size: 13px;
-                selection-background-color: #2563EB;
-                selection-color: #FFFFFF;
-            }
-
-            QLineEdit:focus {
-                border: 1px solid #2563EB;
-                background-color: #FFFFFF;
-            }
-
-            QPushButton {
-                border: none;
-                border-radius: 7px;
-                padding: 9px 14px;
-                font-weight: 600;
-                font-size: 12px;
-            }
-
-            QPushButton#primaryButton {
-                background-color: #2563EB;
-                color: #FFFFFF;
-                padding: 10px 16px;
-                font-weight: 700;
-            }
-
-            QPushButton#primaryButton:hover {
-                background-color: #1D4ED8;
-            }
-
-            QPushButton#secondaryButton {
-                background-color: #E8EDF5;
-                color: #334155;
-            }
-
-            QPushButton#secondaryButton:hover {
-                background-color: #DCE4EF;
-            }
-
-            QPushButton#editButton {
-                background-color: #2563EB;
-                color: #FFFFFF;
-                padding: 5px 7px;
-                font-size: 11px;
-                font-weight: 700;
-            }
-
-            QPushButton#editButton:hover {
-                background-color: #1D4ED8;
-            }
-
-            QPushButton#dangerSoftButton {
-                background-color: #FEE2E2;
-                color: #B91C1C;
-                padding: 5px 7px;
-                font-size: 11px;
-                font-weight: 700;
-            }
-
-            QPushButton#dangerSoftButton:hover {
-                background-color: #FECACA;
-            }
-
-            QPushButton:disabled {
-                background-color: #E2E8F0;
-                color: #94A3B8;
-            }
-
-            QTableWidget {
-                background-color: #FFFFFF;
-                alternate-background-color: #F8FAFC;
-                color: #172033;
-                gridline-color: #E2E8F0;
-                border: 1px solid #E2E8F0;
-                border-radius: 8px;
-                selection-background-color: #DBEAFE;
-                selection-color: #1E3A8A;
-                font-size: 12px;
-                outline: none;
-            }
-
-            QTableWidget::item {
-                padding: 7px;
-                border-bottom: 1px solid #E8EDF4;
-            }
-
-            QTableWidget::item:selected {
-                background-color: #DBEAFE;
-                color: #1E3A8A;
-            }
-
-            QHeaderView::section {
-                background-color: #F1F5F9;
-                color: #475569;
-                padding: 10px 8px;
-                border: none;
-                border-right: 1px solid #E2E8F0;
-                border-bottom: 1px solid #CBD5E1;
-                font-size: 11px;
-                font-weight: 700;
-            }
-
-            QLabel#countLabel {
-                color: #64748B;
-                font-size: 12px;
-                font-weight: 600;
-                background: transparent;
-            }
-
-            QScrollBar:vertical {
-                background: #F1F5F9;
-                width: 9px;
-                margin: 0;
-                border-radius: 4px;
-            }
-
-            QScrollBar::handle:vertical {
-                background: #CBD5E1;
-                min-height: 25px;
-                border-radius: 4px;
-            }
-
-            QScrollBar::handle:vertical:hover {
-                background: #94A3B8;
-            }
-
-            QScrollBar:horizontal {
-                background: #F1F5F9;
-                height: 9px;
-                margin: 0;
-                border-radius: 4px;
-            }
-
-            QScrollBar::handle:horizontal {
-                background: #CBD5E1;
-                min-width: 25px;
-                border-radius: 4px;
-            }
-
-            QScrollBar::add-line,
-            QScrollBar::sub-line {
-                width: 0;
-                height: 0;
-            }
-        """)
+        handle_api_error(self, "Deletion Failed", err)

@@ -2,8 +2,8 @@ import ctypes
 import sys
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 from PySide6.QtGui import QFont, QIcon
+from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 
 from api_client import api_client
 from dashboard import DashboardWindow
@@ -12,14 +12,23 @@ from notifications import Notification
 from theme import APP_STYLESHEET, resource_path
 
 
+APP_USER_MODEL_ID = "RATechnologies.RASupermarket.Desktop.1"
+LOGIN_TITLE = "RA Technologies Login"
+DASHBOARD_TITLE = "RA Supermarket Management System"
+LOGO_ASSET = "assets/logo.png"
+
+
 class AppWindow(QMainWindow):
 
-    def __init__(self):
+    def __init__(self, app_icon=None):
         super().__init__()
 
-        self.setWindowTitle("RA Technologies Login")
+        self.setWindowTitle(LOGIN_TITLE)
         self.setMinimumSize(1024, 680)
         self.resize(1360, 820)
+
+        if app_icon and not app_icon.isNull():
+            self.setWindowIcon(app_icon)
 
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
@@ -33,27 +42,30 @@ class AppWindow(QMainWindow):
 
         api_client.unauthorized.connect(self.handle_session_expired)
 
+    def _clear_dashboard(self):
+        if self.dashboard_page is None:
+            return
+        self.stack.removeWidget(self.dashboard_page)
+        self.dashboard_page.deleteLater()
+        self.dashboard_page = None
+
     def open_dashboard(self, user_data):
         self._handling_unauthorized = False
         api_client.set_session(user_data)
-
-        if self.dashboard_page is not None:
-            self.stack.removeWidget(self.dashboard_page)
-            self.dashboard_page.deleteLater()
+        self._clear_dashboard()
 
         self.dashboard_page = DashboardWindow(user_data)
         self.dashboard_page.logout_requested.connect(self.handle_logout)
 
         self.stack.addWidget(self.dashboard_page)
         self.stack.setCurrentWidget(self.dashboard_page)
-        self.setWindowTitle("RA Supermarket Management System")
+        self.setWindowTitle(DASHBOARD_TITLE)
 
     def handle_session_expired(self):
         if self.dashboard_page is None or self._handling_unauthorized:
             return
 
         self._handling_unauthorized = True
-        api_client.clear_session()
         self.handle_logout()
         Notification.warning(
             self,
@@ -64,43 +76,41 @@ class AppWindow(QMainWindow):
     def handle_logout(self):
         api_client.clear_session()
         self.stack.setCurrentWidget(self.login_page)
-        self.setWindowTitle("RA Technologies Login")
-
-        if self.dashboard_page is not None:
-            self.stack.removeWidget(self.dashboard_page)
-            self.dashboard_page.deleteLater()
-            self.dashboard_page = None
-
+        self.setWindowTitle(LOGIN_TITLE)
+        self._clear_dashboard()
         self.login_page.reset_form()
 
 
+def _configure_windows_app_id():
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            APP_USER_MODEL_ID
+        )
+    except Exception:
+        pass
+
+
+def _load_app_icon():
+    logo_path = Path(resource_path(LOGO_ASSET))
+    return QIcon(str(logo_path)) if logo_path.is_file() else QIcon()
+
+
 def main():
-    if sys.platform == "win32":
-        try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-                "RATechnologies.RASupermarket.Desktop.1"
-            )
-        except Exception:
-            pass
+    _configure_windows_app_id()
 
     app = QApplication(sys.argv)
-
     app.setApplicationName("RA Supermarket")
     app.setOrganizationName("RA Technologies")
     app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(APP_STYLESHEET)
 
-    logo_path = resource_path("assets/logo.png")
-    app_icon = QIcon()
-    if Path(logo_path).exists():
-        app_icon = QIcon(logo_path)
-        app.setWindowIcon(app_icon)
-    else:
-        print(f"[Logo Warning] File not found: {logo_path}")
-
-    window = AppWindow()
+    app_icon = _load_app_icon()
     if not app_icon.isNull():
-        window.setWindowIcon(app_icon)
+        app.setWindowIcon(app_icon)
+
+    window = AppWindow(app_icon=app_icon)
     window.showMaximized()
 
     sys.exit(app.exec())

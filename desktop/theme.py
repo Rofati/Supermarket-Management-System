@@ -5,7 +5,6 @@ from PySide6.QtCore import Qt
 
 
 def resource_path(relative_path: str) -> str:
-    """Resolve asset paths relative to the app folder (and PyInstaller builds later)."""
     base_path = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return str(base_path / relative_path)
 
@@ -27,15 +26,20 @@ QDialog {
     font-family: "Segoe UI";
 }
 
-QFrame#card, QFrame#panel, QFrame#toolbarCard, QFrame#tableCard {
+QFrame#card,
+QFrame#panel,
+QFrame#toolbarCard,
+QFrame#tableCard,
+QFrame#statCard,
+QFrame#summaryCard {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 10px;
 }
 
-QFrame#statCard {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
+QFrame#balanceCard {
+    background-color: #EFF6FF;
+    border: 1px solid #BFDBFE;
     border-radius: 10px;
 }
 
@@ -44,26 +48,38 @@ QLabel {
     background: transparent;
 }
 
-QLabel#statTitle {
+QLabel#statTitle,
+QLabel#statCardTitle {
     color: #64748B;
     font-size: 11px;
     font-weight: 700;
 }
 
-QLabel#statValue {
+QLabel#statValue,
+QLabel#statCardValue {
     color: #172033;
     font-size: 24px;
     font-weight: 700;
 }
 
-QLabel#statDescription, QLabel#muted, QLabel#statusLabel {
+QLabel#statDescription,
+QLabel#muted,
+QLabel#statusLabel {
     color: #64748B;
     font-size: 12px;
 }
 
-QLabel#dialogHeading {
+QLabel#sectionTitle {
     color: #172033;
-    font-size: 21px;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+QLabel#dialogHeading,
+QLabel#dialogTitle,
+QLabel#checkoutHeading {
+    color: #172033;
+    font-size: 20px;
     font-weight: 700;
 }
 
@@ -72,7 +88,19 @@ QLabel#dialogSubtitle {
     font-size: 12px;
 }
 
-QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox {
+QLabel#imagePreview {
+    background-color: #F8FAFC;
+    border: 1px dashed #CBD5E1;
+    border-radius: 8px;
+    color: #64748B;
+    font-size: 12px;
+}
+
+QLineEdit,
+QTextEdit,
+QComboBox,
+QSpinBox,
+QDoubleSpinBox {
     background-color: #F8FAFC;
     color: #172033;
     border: 1px solid #CBD5E1;
@@ -83,9 +111,22 @@ QLineEdit, QTextEdit, QComboBox, QDoubleSpinBox {
     selection-color: #FFFFFF;
 }
 
-QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QDoubleSpinBox:focus {
+QLineEdit:focus,
+QTextEdit:focus,
+QComboBox:focus,
+QSpinBox:focus,
+QDoubleSpinBox:focus {
     background-color: #FFFFFF;
     border: 1px solid #2563EB;
+}
+
+QLineEdit:disabled,
+QTextEdit:disabled,
+QComboBox:disabled,
+QSpinBox:disabled,
+QDoubleSpinBox:disabled {
+    background-color: #F1F5F9;
+    color: #94A3B8;
 }
 
 QComboBox QAbstractItemView {
@@ -124,6 +165,11 @@ QPushButton#primaryButton:hover {
     background-color: #1D4ED8;
 }
 
+QPushButton#primaryButton:disabled {
+    background-color: #93C5FD;
+    color: #FFFFFF;
+}
+
 QPushButton#successButton {
     background-color: #059669;
     color: #FFFFFF;
@@ -131,6 +177,25 @@ QPushButton#successButton {
 
 QPushButton#successButton:hover {
     background-color: #047857;
+}
+
+QPushButton#successButton:disabled {
+    background-color: #6EE7B7;
+    color: #FFFFFF;
+}
+
+QPushButton#warningButton {
+    background-color: #D97706;
+    color: #FFFFFF;
+}
+
+QPushButton#warningButton:hover {
+    background-color: #B45309;
+}
+
+QPushButton#warningButton:disabled {
+    background-color: #FCD34D;
+    color: #FFFFFF;
 }
 
 QPushButton#dangerButton {
@@ -142,6 +207,11 @@ QPushButton#dangerButton:hover {
     background-color: #B91C1C;
 }
 
+QPushButton#dangerButton:disabled {
+    background-color: #FCA5A5;
+    color: #FFFFFF;
+}
+
 QPushButton#dangerSoftButton {
     background-color: #FEE2E2;
     color: #B91C1C;
@@ -149,6 +219,19 @@ QPushButton#dangerSoftButton {
 
 QPushButton#dangerSoftButton:hover {
     background-color: #FECACA;
+}
+
+QPushButton#quantityButton {
+    background-color: #E2E8F0;
+    color: #1E293B;
+    border-radius: 6px;
+    padding: 4px 10px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QPushButton#quantityButton:hover {
+    background-color: #CBD5E1;
 }
 
 QTabWidget::pane {
@@ -277,7 +360,6 @@ QMessageBox QPushButton {
 
 
 class FullScreenMixin:
-    """Adds F11 / Esc full-screen toggling to top-level windows."""
 
     def toggle_fullscreen(self):
         if self.isFullScreen():

@@ -1,21 +1,37 @@
-from decimal import Decimal, InvalidOperation
-
-from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout,
-    QLabel, QPushButton, QFrame, QStackedWidget,
-    QMessageBox, QGridLayout
-)
-from PySide6.QtCore import Qt, Signal, QByteArray, QSize
-from PySide6.QtGui import QIcon, QPixmap, QPainter
+from PySide6.QtCore import QByteArray, QSize, Qt, Signal
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import (
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
+import endpoints
 from api_client import api_client
+from async_helpers import RequestGuard
+from formatters import format_ksh
 from inventory import InventoryPage
 from notifications import Notification
 from pos import POSPage
 from products import ProductsPage
 from suppliers import SuppliersPage
 from theme import resource_path
+from ui_widgets import create_stat_card
+
+
+SVG_TEMPLATE = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+    '<g fill="none" stroke="white" stroke-width="1.8" '
+    'stroke-linecap="round" stroke-linejoin="round">{body}</g>'
+    "</svg>"
+)
 
 
 class DashboardWindow(QWidget):
@@ -62,138 +78,84 @@ class DashboardWindow(QWidget):
         },
     }
 
-    MENU_ICONS = {
-        "Overview": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <rect x="3" y="3" width="8" height="8" rx="2"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        <rect x="13" y="3" width="8" height="5" rx="2"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        <rect x="13" y="10" width="8" height="11" rx="2"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        <rect x="3" y="13" width="8" height="8" rx="2"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        </svg>
-        """,
-
-        "Point of Sale": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <rect x="3" y="4" width="18" height="16" rx="2"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        <path d="M3 9h18M7 14h2m3 0h2m3 0h1M7 17h10"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Products": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="m12 3 9 5-9 5-9-5 9-5Z"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linejoin="round"/>
-        <path d="m3 8 9 5 9-5M3 8v9l9 5 9-5V8M12 13v9"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linejoin="round"/>
-        </svg>
-        """,
-
-        "Inventory": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M3 7h18v13H3zM3 7l2-4h14l2 4"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linejoin="round"/>
-        <path d="M9 12h6m-3-3v6"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Purchases": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <circle cx="9" cy="21" r="1" fill="none"
-        stroke="white" stroke-width="1.8"/>
-        <circle cx="19" cy="21" r="1" fill="none"
-        stroke="white" stroke-width="1.8"/>
-        <path d="M2 3h2l2.5 12h12L21 7H5"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        """,
-
-        "Suppliers": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <circle cx="9" cy="8" r="3.5" fill="none"
-        stroke="white" stroke-width="1.8"/>
-        <path d="M2 21c0-3.5 3-6 7-6s7 2.5 7 6"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        <path d="M16 5.5a3.5 3.5 0 0 1 0 7M18 15c2.5 1 4 3 4 6"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Payments": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <rect x="2" y="5" width="20" height="14" rx="2"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        <path d="M2 10h20M6 15h4"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Expenses": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M4 3h16v18H4z"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linejoin="round"/>
-        <path d="M8 8h8M8 12h8M8 16h5"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Employees": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <circle cx="9" cy="8" r="3.5" fill="none"
-        stroke="white" stroke-width="1.8"/>
-        <path d="M2 21c0-3.5 3-6 7-6s7 2.5 7 6"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        <path d="M17 8h5m-2.5-2.5v5"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Reports": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M3 3v18h18"
-        fill="none" stroke="white" stroke-width="1.8"
-        stroke-linecap="round"/>
-        <path d="M8 16v-5m5 5V6m5 10V9"
-        fill="none" stroke="white" stroke-width="2"
-        stroke-linecap="round"/>
-        </svg>
-        """,
-
-        "Settings": """
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-        <path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"
-        fill="none" stroke="white" stroke-width="1.8"/>
-        <path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6
-        a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8
-        a8 8 0 0 1-1.7-1l-1.7.6-1.4-2.4 1.4-1.1
-        a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6
-        a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8
-        a8 8 0 0 1 1.7 1l1.7-.6 1.4 2.4-1.4 1.1
-        a8 8 0 0 1 0 2Z"
-        fill="none" stroke="white" stroke-width="1.5"
-        stroke-linejoin="round"/>
-        </svg>
-        """,
+    PAGE_REGISTRY = {
+        "Point of Sale": (POSPage, "pos_page", None),
+        "Products": (ProductsPage, "products_page", "load_products"),
+        "Inventory": (InventoryPage, "inventory_page", "load_inventory"),
+        "Suppliers": (SuppliersPage, "suppliers_page", "load_suppliers"),
     }
+
+    MENU_ICONS = {
+        "Overview": (
+            '<rect x="3" y="3" width="8" height="8" rx="2"/>'
+            '<rect x="13" y="3" width="8" height="5" rx="2"/>'
+            '<rect x="13" y="10" width="8" height="11" rx="2"/>'
+            '<rect x="3" y="13" width="8" height="8" rx="2"/>'
+        ),
+        "Point of Sale": (
+            '<rect x="3" y="4" width="18" height="16" rx="2"/>'
+            '<path d="M3 9h18M7 14h2m3 0h2m3 0h1M7 17h10"/>'
+        ),
+        "Products": (
+            '<path d="m12 3 9 5-9 5-9-5 9-5Z"/>'
+            '<path d="m3 8 9 5 9-5M3 8v9l9 5 9-5V8M12 13v9"/>'
+        ),
+        "Inventory": (
+            '<path d="M3 7h18v13H3zM3 7l2-4h14l2 4"/>'
+            '<path d="M9 12h6m-3-3v6"/>'
+        ),
+        "Purchases": (
+            '<circle cx="9" cy="21" r="1"/>'
+            '<circle cx="19" cy="21" r="1"/>'
+            '<path d="M2 3h2l2.5 12h12L21 7H5"/>'
+        ),
+        "Suppliers": (
+            '<circle cx="9" cy="8" r="3.5"/>'
+            '<path d="M2 21c0-3.5 3-6 7-6s7 2.5 7 6"/>'
+            '<path d="M16 5.5a3.5 3.5 0 0 1 0 7M18 15c2.5 1 4 3 4 6"/>'
+        ),
+        "Payments": (
+            '<rect x="2" y="5" width="20" height="14" rx="2"/>'
+            '<path d="M2 10h20M6 15h4"/>'
+        ),
+        "Expenses": (
+            '<path d="M4 3h16v18H4z"/>'
+            '<path d="M8 8h8M8 12h8M8 16h5"/>'
+        ),
+        "Employees": (
+            '<circle cx="9" cy="8" r="3.5"/>'
+            '<path d="M2 21c0-3.5 3-6 7-6s7 2.5 7 6"/>'
+            '<path d="M17 8h5m-2.5-2.5v5"/>'
+        ),
+        "Reports": (
+            '<path d="M3 3v18h18"/>'
+            '<path d="M8 16v-5m5 5V6m5 10V9" stroke-width="2"/>'
+        ),
+        "Settings": (
+            '<path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z"/>'
+            '<path d="m19.4 15 .1.1 1.4 1.1-1.4 2.4-1.7-.6'
+            "a8 8 0 0 1-1.7 1l-.3 1.8h-2.8l-.3-1.8"
+            "a8 8 0 0 1-1.7-1l-1.7.6-1.4-2.4 1.4-1.1"
+            "a8 8 0 0 1 0-2l-1.4-1.1 1.4-2.4 1.7.6"
+            "a8 8 0 0 1 1.7-1l.3-1.8h2.8l.3 1.8"
+            'a8 8 0 0 1 1.7 1l1.7-.6 1.4 2.4-1.4 1.1'
+            'a8 8 0 0 1 0 2Z" stroke-width="1.5"/>'
+        ),
+    }
+
+    OVERVIEW_CARDS = [
+        ("total_sales", "TOTAL SALES", "KSh 0.00", "Today's sales"),
+        ("total_products", "TOTAL PRODUCTS", "0", "Registered products"),
+        ("low_stock", "LOW STOCK ITEMS", "0", "Require attention"),
+        ("stock_valuation", "STOCK VALUATION", "KSh 0.00", "Current inventory value"),
+    ]
+
+    QUICK_ACTIONS = [
+        ("Open POS", "Point of Sale"),
+        ("Manage Products", "Products"),
+        ("View Inventory", "Inventory"),
+        ("View Reports", "Reports"),
+    ]
 
     def __init__(self, user_data, parent=None):
         super().__init__(parent)
@@ -208,6 +170,7 @@ class DashboardWindow(QWidget):
         self.pages = {}
         self.menu_buttons = {}
         self.stat_labels = {}
+        self._stats_guard = RequestGuard()
         self.allowed_pages = self._resolve_allowed_pages()
 
         self.setObjectName("dashboardRoot")
@@ -229,11 +192,12 @@ class DashboardWindow(QWidget):
         return set(self.ROLE_PERMISSIONS.get(api_client.role, {"Overview", "Point of Sale"}))
 
     def create_menu_icon(self, name):
-        svg_data = self.MENU_ICONS.get(name)
-        if not svg_data:
+        svg_body = self.MENU_ICONS.get(name)
+        if not svg_body:
             return QIcon()
 
-        renderer = QSvgRenderer(QByteArray(svg_data.strip().encode("utf-8")))
+        svg_bytes = QByteArray(SVG_TEMPLATE.format(body=svg_body).encode("utf-8"))
+        renderer = QSvgRenderer(svg_bytes)
         pixmap = QPixmap(24, 24)
         pixmap.fill(Qt.GlobalColor.transparent)
 
@@ -243,25 +207,12 @@ class DashboardWindow(QWidget):
 
         return QIcon(pixmap)
 
-    def setup_ui(self):
-        main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        self.sidebar = QFrame()
-        self.sidebar.setObjectName("sidebar")
-        self.sidebar.setFixedWidth(245)
-
-        sidebar_layout = QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(15, 18, 15, 16)
-        sidebar_layout.setSpacing(4)
-
+    def _build_sidebar_brand(self):
         brand_header = QHBoxLayout()
         brand_header.setContentsMargins(0, 0, 0, 0)
         brand_header.setSpacing(10)
 
-        logo_path = resource_path("assets/logo.png")
-        logo_pixmap = QPixmap(logo_path)
+        logo_pixmap = QPixmap(resource_path("assets/logo.png"))
         if not logo_pixmap.isNull():
             logo_badge = QFrame()
             logo_badge.setObjectName("sidebarLogoBadge")
@@ -283,8 +234,6 @@ class DashboardWindow(QWidget):
             )
             badge_layout.addWidget(logo_label)
             brand_header.addWidget(logo_badge)
-        else:
-            print(f"[Logo Warning] Could not load sidebar logo: {logo_path}")
 
         brand_text_layout = QVBoxLayout()
         brand_text_layout.setContentsMargins(0, 0, 0, 0)
@@ -299,13 +248,26 @@ class DashboardWindow(QWidget):
         brand_text_layout.addWidget(brand)
         brand_text_layout.addWidget(subtitle)
         brand_header.addLayout(brand_text_layout, 1)
+        return brand_header
 
-        sidebar_layout.addLayout(brand_header)
+    def setup_ui(self):
+        main_layout = QHBoxLayout(self)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        self.sidebar = QFrame()
+        self.sidebar.setObjectName("sidebar")
+        self.sidebar.setFixedWidth(245)
+
+        sidebar_layout = QVBoxLayout(self.sidebar)
+        sidebar_layout.setContentsMargins(15, 18, 15, 16)
+        sidebar_layout.setSpacing(4)
+
+        sidebar_layout.addLayout(self._build_sidebar_brand())
         sidebar_layout.addSpacing(16)
 
         menu_label = QLabel("MAIN MENU")
         menu_label.setObjectName("menuLabel")
-
         sidebar_layout.addWidget(menu_label)
         sidebar_layout.addSpacing(4)
 
@@ -364,9 +326,7 @@ class DashboardWindow(QWidget):
         self.page_title = QLabel("Overview")
         self.page_title.setObjectName("pageTitle")
 
-        self.page_subtitle = QLabel(
-            "Welcome to RA Supermarket Management System"
-        )
+        self.page_subtitle = QLabel("Welcome to RA Supermarket Management System")
         self.page_subtitle.setObjectName("pageSubtitle")
 
         content_layout.addWidget(self.page_title)
@@ -378,6 +338,25 @@ class DashboardWindow(QWidget):
 
         main_layout.addWidget(self.sidebar)
         main_layout.addWidget(self.content_area, 1)
+
+    def _create_overview_card(self, title, body_text=None):
+        card = QFrame()
+        card.setObjectName("card")
+
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(20, 18, 20, 18)
+
+        title_label = QLabel(title)
+        title_label.setObjectName("sectionTitle")
+        card_layout.addWidget(title_label)
+
+        if body_text:
+            card_layout.addSpacing(8)
+            body_label = QLabel(body_text)
+            body_label.setObjectName("muted")
+            card_layout.addWidget(body_label)
+
+        return card, card_layout
 
     def create_overview_page(self):
         page = QWidget()
@@ -392,80 +371,30 @@ class DashboardWindow(QWidget):
         cards_layout.setColumnStretch(0, 1)
         cards_layout.setColumnStretch(1, 1)
 
-        card_data = [
-            ("total_sales", "TOTAL SALES", "KSh 0.00", "Today's sales"),
-            ("total_products", "TOTAL PRODUCTS", "0", "Registered products"),
-            ("low_stock", "LOW STOCK ITEMS", "0", "Require attention"),
-            ("stock_valuation", "STOCK VALUATION", "KSh 0.00", "Current inventory value"),
-        ]
-
-        for index, (key, title, value, description) in enumerate(card_data):
-            card = QFrame()
-            card.setObjectName("statCard")
-
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(18, 16, 18, 16)
-            card_layout.setSpacing(6)
-
-            title_label = QLabel(title)
-            title_label.setObjectName("statTitle")
-
-            value_label = QLabel(value)
-            value_label.setObjectName("statValue")
-
+        for index, (key, title, value, description) in enumerate(self.OVERVIEW_CARDS):
+            card, value_label = create_stat_card(title, value)
             description_label = QLabel(description)
             description_label.setObjectName("statDescription")
-
-            card_layout.addWidget(title_label)
-            card_layout.addWidget(value_label)
-            card_layout.addWidget(description_label)
+            card.layout().addWidget(description_label)
 
             self.stat_labels[key] = value_label
             cards_layout.addWidget(card, index // 2, index % 2)
 
         layout.addLayout(cards_layout)
 
-        sales_card = QFrame()
-        sales_card.setObjectName("overviewCard")
-
-        sales_layout = QVBoxLayout(sales_card)
-        sales_layout.setContentsMargins(20, 18, 20, 18)
-
-        sales_title = QLabel("Sales Overview")
-        sales_title.setObjectName("sectionTitle")
-
-        sales_text = QLabel("Sales performance and trends will appear here.")
-        sales_text.setObjectName("placeholderText")
-
-        sales_layout.addWidget(sales_title)
-        sales_layout.addSpacing(8)
-        sales_layout.addWidget(sales_text)
-
+        sales_card, _ = self._create_overview_card(
+            "Sales Overview",
+            "Sales performance and trends will appear here.",
+        )
         layout.addWidget(sales_card)
 
-        actions_card = QFrame()
-        actions_card.setObjectName("overviewCard")
-
-        actions_layout = QVBoxLayout(actions_card)
-        actions_layout.setContentsMargins(20, 18, 20, 18)
-
-        actions_title = QLabel("Quick Actions")
-        actions_title.setObjectName("sectionTitle")
-
-        actions_layout.addWidget(actions_title)
+        actions_card, actions_layout = self._create_overview_card("Quick Actions")
         actions_layout.addSpacing(10)
 
         buttons_layout = QHBoxLayout()
         buttons_layout.setSpacing(10)
 
-        quick_actions = [
-            ("Open POS", "Point of Sale"),
-            ("Manage Products", "Products"),
-            ("View Inventory", "Inventory"),
-            ("View Reports", "Reports"),
-        ]
-
-        for text, page_name in quick_actions:
+        for text, page_name in self.QUICK_ACTIONS:
             if page_name not in self.allowed_pages:
                 continue
             button = QPushButton(text)
@@ -479,58 +408,36 @@ class DashboardWindow(QWidget):
         actions_layout.addLayout(buttons_layout)
         layout.addWidget(actions_card)
 
-        activity_card = QFrame()
-        activity_card.setObjectName("overviewCard")
-
-        activity_layout = QVBoxLayout(activity_card)
-        activity_layout.setContentsMargins(20, 18, 20, 18)
-
-        activity_title = QLabel("Recent Activity")
-        activity_title.setObjectName("sectionTitle")
-
-        activity_text = QLabel(
-            "Recent transactions and system activities will appear here."
+        activity_card, _ = self._create_overview_card(
+            "Recent Activity",
+            "Recent transactions and system activities will appear here.",
         )
-        activity_text.setObjectName("placeholderText")
-
-        activity_layout.addWidget(activity_title)
-        activity_layout.addSpacing(8)
-        activity_layout.addWidget(activity_text)
-
         layout.addWidget(activity_card)
         layout.addStretch()
 
         return page
 
     def load_overview_stats(self):
+        generation = self._stats_guard.next()
         api_client.get(
-            "/api/inventory/products/summary/",
+            endpoints.PRODUCTS_SUMMARY,
             owner=self,
-            on_success=self._apply_overview_stats,
+            on_success=lambda data: self._apply_overview_stats(generation, data),
         )
 
-    def _apply_overview_stats(self, data):
-        if not isinstance(data, dict):
+    def _apply_overview_stats(self, generation, data):
+        if not self._stats_guard.is_current(generation) or not isinstance(data, dict):
             return
 
-        if "total_products" in self.stat_labels:
-            self.stat_labels["total_products"].setText(
-                str(data.get("total_products", 0))
-            )
-
-        if "low_stock" in self.stat_labels:
-            self.stat_labels["low_stock"].setText(
-                str(data.get("low_stock", 0))
-            )
-
-        if "stock_valuation" in self.stat_labels:
-            try:
-                valuation = Decimal(str(data.get("stock_valuation", 0)))
-                self.stat_labels["stock_valuation"].setText(
-                    f"KSh {valuation:,.2f}"
-                )
-            except (ValueError, TypeError, InvalidOperation):
-                pass
+        updates = {
+            "total_products": str(data.get("total_products", 0)),
+            "low_stock": str(data.get("low_stock", 0)),
+            "stock_valuation": format_ksh(data.get("stock_valuation", 0)),
+        }
+        for key, text in updates.items():
+            label = self.stat_labels.get(key)
+            if label is not None:
+                label.setText(text)
 
     def create_placeholder_page(self, page_name):
         page = QWidget()
@@ -542,10 +449,8 @@ class DashboardWindow(QWidget):
         title = QLabel(page_name)
         title.setObjectName("placeholderTitle")
 
-        description = QLabel(
-            f"The {page_name} module will be available here."
-        )
-        description.setObjectName("placeholderText")
+        description = QLabel(f"The {page_name} module will be available here.")
+        description.setObjectName("muted")
 
         layout.addWidget(title, alignment=Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(description, alignment=Qt.AlignmentFlag.AlignCenter)
@@ -558,18 +463,10 @@ class DashboardWindow(QWidget):
 
         if page_name == "Overview":
             page = self.create_overview_page()
-        elif page_name == "Point of Sale":
-            page = POSPage(token=self.token, username=self.username)
-            self.pos_page = page
-        elif page_name == "Products":
-            page = ProductsPage(token=self.token, username=self.username)
-            self.products_page = page
-        elif page_name == "Inventory":
-            page = InventoryPage(token=self.token, username=self.username)
-            self.inventory_page = page
-        elif page_name == "Suppliers":
-            page = SuppliersPage(token=self.token, username=self.username)
-            self.suppliers_page = page
+        elif page_name in self.PAGE_REGISTRY:
+            page_cls, attr_name, _refresh_method = self.PAGE_REGISTRY[page_name]
+            page = page_cls(token=self.token, username=self.username)
+            setattr(self, attr_name, page)
         else:
             page = self.create_placeholder_page(page_name)
 
@@ -582,16 +479,15 @@ class DashboardWindow(QWidget):
             self.load_overview_stats()
             return
 
-        if newly_created or page_name == "Point of Sale":
+        if newly_created:
             return
 
-        for method_name in (
-            "refresh_data",
-            "load_products",
-            "load_inventory",
-            "load_suppliers",
-        ):
-            refresh_method = getattr(page, method_name, None)
+        entry = self.PAGE_REGISTRY.get(page_name)
+        method_name = entry[2] if entry else None
+        for candidate in (method_name, "refresh_data"):
+            if not candidate:
+                continue
+            refresh_method = getattr(page, candidate, None)
             if callable(refresh_method):
                 refresh_method()
                 return
@@ -620,9 +516,8 @@ class DashboardWindow(QWidget):
             self,
             "Confirm Logout",
             "Are you sure you want to logout?",
-            QMessageBox.StandardButton.Yes
-            | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
         )
 
         if reply == QMessageBox.StandardButton.Yes:
@@ -738,40 +633,6 @@ class DashboardWindow(QWidget):
             QStackedWidget#pageStack {
                 background-color: transparent;
                 border: none;
-            }
-
-            QFrame#statCard, QFrame#overviewCard {
-                background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 10px;
-            }
-
-            QLabel#statTitle {
-                color: #64748B;
-                font-size: 11px;
-                font-weight: 700;
-            }
-
-            QLabel#statValue {
-                color: #172033;
-                font-size: 24px;
-                font-weight: 700;
-            }
-
-            QLabel#statDescription {
-                color: #94A3B8;
-                font-size: 11px;
-            }
-
-            QLabel#sectionTitle {
-                color: #172033;
-                font-size: 16px;
-                font-weight: 700;
-            }
-
-            QLabel#placeholderText {
-                color: #64748B;
-                font-size: 12px;
             }
 
             QLabel#placeholderTitle {

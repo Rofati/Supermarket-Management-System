@@ -1,11 +1,18 @@
-from PySide6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel,
-    QPushButton, QSizePolicy, QApplication,
-    QGraphicsDropShadowEffect, QFrame, QMessageBox,
-    QScrollArea
-)
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QHBoxLayout,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QVBoxLayout,
+)
 
 
 class NotificationDialog(QDialog):
@@ -53,6 +60,21 @@ class NotificationDialog(QDialog):
         },
     }
 
+    BUTTON_DEFINITIONS = (
+        (QMessageBox.StandardButton.Cancel, "Cancel", "notificationSecondary"),
+        (QMessageBox.StandardButton.Ignore, "Ignore", "notificationSecondary"),
+        (QMessageBox.StandardButton.No, "No", "notificationSecondary"),
+        (QMessageBox.StandardButton.Retry, "Retry", "notificationPrimary"),
+        (QMessageBox.StandardButton.Yes, "Yes", "notificationPrimary"),
+        (QMessageBox.StandardButton.Ok, "Continue", "notificationPrimary"),
+    )
+
+    ESCAPE_PRIORITY = (
+        QMessageBox.StandardButton.Cancel,
+        QMessageBox.StandardButton.No,
+        QMessageBox.StandardButton.Ok,
+    )
+
     def __init__(
         self,
         parent,
@@ -60,7 +82,7 @@ class NotificationDialog(QDialog):
         message,
         kind="information",
         buttons=None,
-        default_button=None
+        default_button=None,
     ):
         super().__init__(parent)
 
@@ -68,11 +90,9 @@ class NotificationDialog(QDialog):
         self.config = self.CONFIG.get(kind, self.CONFIG["information"])
         self.result_button = QMessageBox.StandardButton.NoButton
         self._drag_offset = None
-
-        if buttons is None:
-            buttons = QMessageBox.StandardButton.Ok
-
-        self.buttons = buttons
+        self.buttons = (
+            QMessageBox.StandardButton.Ok if buttons is None else buttons
+        )
 
         self.setWindowTitle(title)
         self.setWindowFlags(
@@ -86,7 +106,7 @@ class NotificationDialog(QDialog):
         self.setMaximumWidth(540)
         self.setSizePolicy(
             QSizePolicy.Policy.Preferred,
-            QSizePolicy.Policy.Minimum
+            QSizePolicy.Policy.Minimum,
         )
 
         self.setup_ui(title, message, default_button)
@@ -96,11 +116,9 @@ class NotificationDialog(QDialog):
 
     def setup_ui(self, title, message, default_button):
         main_layout = QVBoxLayout(self)
-        # Outer margin leaves room for the drop shadow without clipping
         main_layout.setContentsMargins(16, 16, 16, 16)
         main_layout.setSpacing(0)
 
-        # MAIN CARD
         card = QFrame()
         card.setObjectName("notificationCard")
 
@@ -114,7 +132,6 @@ class NotificationDialog(QDialog):
         card_layout.setContentsMargins(24, 22, 24, 20)
         card_layout.setSpacing(15)
 
-        # HEADER
         header = QHBoxLayout()
         header.setSpacing(14)
 
@@ -138,10 +155,8 @@ class NotificationDialog(QDialog):
 
         header.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignTop)
         header.addLayout(heading_layout, 1)
-
         card_layout.addLayout(header)
 
-        # MESSAGE (scrolls cleanly if server returns a long error payload)
         message_text = str(message)
         message_label = QLabel(message_text)
         message_label.setObjectName("notificationMessage")
@@ -161,73 +176,53 @@ class NotificationDialog(QDialog):
         else:
             card_layout.addWidget(message_label)
 
-        # DIVIDER
         divider = QFrame()
         divider.setObjectName("notificationDivider")
         divider.setFixedHeight(1)
         card_layout.addWidget(divider)
 
-        # BUTTONS (secondary actions left, primary action anchored right)
         button_layout = QHBoxLayout()
         button_layout.setSpacing(10)
         button_layout.addStretch()
 
-        button_definitions = [
-            (QMessageBox.StandardButton.Cancel, "Cancel", "secondary"),
-            (QMessageBox.StandardButton.Ignore, "Ignore", "secondary"),
-            (QMessageBox.StandardButton.No, "No", "secondary"),
-            (QMessageBox.StandardButton.Retry, "Retry", "primary"),
-            (QMessageBox.StandardButton.Yes, "Yes", "primary"),
-            (QMessageBox.StandardButton.Ok, "Continue", "primary"),
-        ]
-
         self.button_widgets = []
 
-        for button_value, button_text, button_type in button_definitions:
-            if self.buttons & button_value:
-                button = QPushButton(button_text)
-                button.setObjectName(
-                    "primaryButton"
-                    if button_type == "primary"
-                    else "secondaryButton"
-                )
-                button.setMinimumWidth(96)
-                button.setMinimumHeight(38)
-                button.setCursor(Qt.CursorShape.PointingHandCursor)
-                button.clicked.connect(
-                    lambda checked=False, value=button_value:
-                    self.finish(value)
-                )
+        for button_value, button_text, object_name in self.BUTTON_DEFINITIONS:
+            if not (self.buttons & button_value):
+                continue
 
-                button_layout.addWidget(button)
-                self.button_widgets.append((button_value, button))
+            button = QPushButton(button_text)
+            button.setObjectName(object_name)
+            button.setMinimumWidth(96)
+            button.setMinimumHeight(38)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.clicked.connect(
+                lambda checked=False, value=button_value: self.finish(value)
+            )
+
+            button_layout.addWidget(button)
+            self.button_widgets.append((button_value, button))
 
         card_layout.addLayout(button_layout)
         main_layout.addWidget(card)
 
-        # DEFAULT BUTTON
-        if default_button:
-            for value, button in self.button_widgets:
-                if value == default_button:
-                    button.setDefault(True)
-                    button.setFocus()
-                    break
-        elif self.button_widgets:
-            self.button_widgets[-1][1].setDefault(True)
-            self.button_widgets[-1][1].setFocus()
+        target_button = next(
+            (btn for val, btn in self.button_widgets if val == default_button),
+            self.button_widgets[-1][1] if self.button_widgets else None,
+        )
+        if target_button is not None:
+            target_button.setDefault(True)
+            target_button.setFocus()
 
     def finish(self, button):
         self.result_button = button
         self.accept()
 
     def reject(self):
-        # Map Esc key cleanly to Cancel / No / Ok when available
-        if self.buttons & QMessageBox.StandardButton.Cancel:
-            self.result_button = QMessageBox.StandardButton.Cancel
-        elif self.buttons & QMessageBox.StandardButton.No:
-            self.result_button = QMessageBox.StandardButton.No
-        elif self.buttons & QMessageBox.StandardButton.Ok:
-            self.result_button = QMessageBox.StandardButton.Ok
+        for candidate in self.ESCAPE_PRIORITY:
+            if self.buttons & candidate:
+                self.result_button = candidate
+                break
         super().reject()
 
     def mousePressEvent(self, event):
@@ -282,7 +277,6 @@ class NotificationDialog(QDialog):
         self.setStyleSheet(f"""
             QDialog {{
                 background-color: transparent;
-                font-family: "Segoe UI";
             }}
 
             QFrame#notificationCard {{
@@ -304,30 +298,24 @@ class NotificationDialog(QDialog):
                 color: #172033;
                 font-size: 17px;
                 font-weight: 700;
-                background: transparent;
             }}
 
             QLabel#notificationSubtitle {{
                 color: #64748B;
                 font-size: 11px;
                 font-weight: 600;
-                background: transparent;
             }}
 
             QLabel#notificationMessage {{
                 color: #334155;
                 font-size: 13px;
-                background: transparent;
                 padding: 2px 0;
             }}
 
-            QScrollArea#messageScroll {{
-                background-color: transparent;
-                border: none;
-            }}
-
+            QScrollArea#messageScroll,
             QScrollArea#messageScroll > QWidget > QWidget {{
                 background-color: transparent;
+                border: none;
             }}
 
             QFrame#notificationDivider {{
@@ -335,54 +323,32 @@ class NotificationDialog(QDialog):
                 border: none;
             }}
 
-            QPushButton {{
+            QPushButton#notificationPrimary {{
+                background-color: {accent};
+                color: #FFFFFF;
+                border: none;
                 border-radius: 7px;
                 padding: 8px 16px;
                 font-size: 12px;
                 font-weight: 700;
             }}
 
-            QPushButton#primaryButton {{
-                background-color: {accent};
-                color: #FFFFFF;
-                border: none;
-            }}
-
-            QPushButton#primaryButton:hover {{
+            QPushButton#notificationPrimary:hover {{
                 background-color: {accent_hover};
             }}
 
-            QPushButton#secondaryButton {{
+            QPushButton#notificationSecondary {{
                 background-color: #E8EDF5;
                 color: #334155;
                 border: none;
+                border-radius: 7px;
+                padding: 8px 16px;
+                font-size: 12px;
+                font-weight: 700;
             }}
 
-            QPushButton#secondaryButton:hover {{
+            QPushButton#notificationSecondary:hover {{
                 background-color: #DCE4EF;
-            }}
-
-            QScrollBar:vertical {{
-                background: #F1F5F9;
-                width: 8px;
-                margin: 0;
-                border-radius: 4px;
-            }}
-
-            QScrollBar::handle:vertical {{
-                background: #CBD5E1;
-                min-height: 24px;
-                border-radius: 4px;
-            }}
-
-            QScrollBar::handle:vertical:hover {{
-                background: #94A3B8;
-            }}
-
-            QScrollBar::add-line,
-            QScrollBar::sub-line {{
-                width: 0;
-                height: 0;
             }}
         """)
 
@@ -396,7 +362,7 @@ class Notification:
         message,
         kind,
         buttons=None,
-        default_button=None
+        default_button=None,
     ):
         dialog = NotificationDialog(
             parent,
@@ -404,41 +370,30 @@ class Notification:
             message,
             kind,
             buttons,
-            default_button
+            default_button,
         )
-
         dialog.exec()
         return dialog.result_button
 
     @staticmethod
     def success(parent, message, title="Success"):
-        return Notification._show(
-            parent, title, message, "success"
-        )
+        return Notification._show(parent, title, message, "success")
 
     @staticmethod
     def information(parent, title, message):
-        return Notification._show(
-            parent, title, message, "information"
-        )
+        return Notification._show(parent, title, message, "information")
 
     @staticmethod
     def warning(parent, title, message):
-        return Notification._show(
-            parent, title, message, "warning"
-        )
+        return Notification._show(parent, title, message, "warning")
 
     @staticmethod
     def error(parent, title, message):
-        return Notification._show(
-            parent, title, message, "error"
-        )
+        return Notification._show(parent, title, message, "error")
 
     @staticmethod
     def critical(parent, title, message):
-        return Notification._show(
-            parent, title, message, "error"
-        )
+        return Notification._show(parent, title, message, "error")
 
     @staticmethod
     def question(
@@ -449,7 +404,7 @@ class Notification:
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No
         ),
-        defaultButton=QMessageBox.StandardButton.No
+        defaultButton=QMessageBox.StandardButton.No,
     ):
         return Notification._show(
             parent,
@@ -457,5 +412,5 @@ class Notification:
             message,
             "question",
             buttons,
-            defaultButton
+            defaultButton,
         )
