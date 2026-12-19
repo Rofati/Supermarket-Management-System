@@ -371,7 +371,7 @@ class LoginWindow(QWidget):
 
     def _set_loading(self, loading):
         self.login_button.setEnabled(not loading)
-        self.login_button.setText("AUTHENTICATING..." if loading else "LOGIN")
+        self.login_button.setText("Logging In..." if loading else "LOGIN")
         self.username_input.setEnabled(not loading)
         self.password_input.setEnabled(not loading)
         self.remember_me.setEnabled(not loading)

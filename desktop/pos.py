@@ -1,7 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QDoubleValidator, QIcon, QKeySequence, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -38,6 +37,121 @@ from ui_widgets import (
 
 PAYMENT_METHODS = ("CASH", "MPESA", "CARD")
 RIGHT_ALIGN = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+
+
+class QuantityStepperWidget(QWidget):
+    """Inline `- [qty] +` editor for Current Sale rows."""
+
+    step_requested = Signal(float)
+    commit_requested = Signal(str)
+
+    def __init__(self, quantity, parent=None):
+        super().__init__(parent)
+        self._current_qty = float(quantity)
+        self._committed_text = self._format_qty(self._current_qty)
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setStyleSheet("background: transparent;")
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(3)
+
+        self.minus_btn = QPushButton("−")
+        self.minus_btn.setObjectName("cartQtyButton")
+        self.minus_btn.setToolTip("Decrease quantity")
+        self.minus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.minus_btn.setFixedSize(24, 26)
+        self.minus_btn.clicked.connect(lambda: self.step_requested.emit(-1.0))
+
+        self.qty_edit = QLineEdit(self._committed_text)
+        self.qty_edit.setObjectName("cartQtyInput")
+        self.qty_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.qty_edit.setToolTip("Type a quantity and press Enter to update")
+        self.qty_edit.setFixedHeight(26)
+        self.qty_edit.setMinimumWidth(36)
+
+        validator = QDoubleValidator(0.001, 100000.0, 3, self.qty_edit)
+        validator.setNotation(QDoubleValidator.Notation.StandardNotation)
+        self.qty_edit.setValidator(validator)
+
+        self.qty_edit.returnPressed.connect(self._emit_if_changed)
+        self.qty_edit.editingFinished.connect(self._emit_if_changed)
+        self.qty_edit.installEventFilter(self)
+
+        self.plus_btn = QPushButton("+")
+        self.plus_btn.setObjectName("cartQtyButton")
+        self.plus_btn.setToolTip("Increase quantity")
+        self.plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.plus_btn.setFixedSize(24, 26)
+        self.plus_btn.clicked.connect(lambda: self.step_requested.emit(1.0))
+
+        layout.addWidget(self.minus_btn)
+        layout.addWidget(self.qty_edit, 1)
+        layout.addWidget(self.plus_btn)
+
+        self.sync(quantity, enabled=True)
+
+    @staticmethod
+    def _format_qty(value):
+        qty = float(value)
+        return str(int(qty)) if qty.is_integer() else f"{qty:g}"
+
+    def sync(self, quantity, enabled=True):
+        self._current_qty = float(quantity)
+        self._committed_text = self._format_qty(self._current_qty)
+        if not self.qty_edit.hasFocus():
+            self.qty_edit.blockSignals(True)
+            self.qty_edit.setText(self._committed_text)
+            self.qty_edit.blockSignals(False)
+
+        self.minus_btn.setEnabled(enabled and self._current_qty > 1.0)
+        self.plus_btn.setEnabled(enabled)
+        self.qty_edit.setEnabled(enabled)
+
+    def apply_compact_sizes(self, btn_size, input_width, spacing):
+        self.minus_btn.setFixedSize(btn_size, btn_size)
+        self.plus_btn.setFixedSize(btn_size, btn_size)
+        self.qty_edit.setFixedHeight(btn_size)
+        self.qty_edit.setMinimumWidth(input_width)
+        if self.layout() is not None:
+            self.layout().setSpacing(spacing)
+
+    def eventFilter(self, obj, event):
+        if obj is self.qty_edit and event.type() == event.Type.KeyPress:
+            if event.key() == Qt.Key.Key_Escape:
+                self.qty_edit.setText(self._committed_text)
+                self.qty_edit.clearFocus()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _emit_if_changed(self):
+        raw = self.qty_edit.text().strip()
+        if not raw:
+            self.qty_edit.setText(self._committed_text)
+            return
+
+        try:
+            parsed = Decimal(raw)
+        except InvalidOperation:
+            self.qty_edit.setText(self._committed_text)
+            return
+
+        if parsed <= Decimal("0"):
+            self.qty_edit.setText(self._committed_text)
+            return
+
+        formatted = (
+            str(int(parsed))
+            if parsed == parsed.to_integral_value()
+            else format(parsed.normalize(), "f")
+        )
+        if abs(float(parsed) - self._current_qty) < 1e-6:
+            self.qty_edit.setText(self._committed_text)
+            return
+
+        self._committed_text = formatted
+        self.commit_requested.emit(formatted)
 
 
 class CheckoutDialog(QDialog):
@@ -127,7 +241,6 @@ class CheckoutDialog(QDialog):
         form.addRow(self.reference_label, self.reference_input)
         layout.addLayout(form)
 
-        # Quick-cash preset buttons (shown for CASH)
         self.quick_cash_widget = QWidget()
         quick_cash_layout = QHBoxLayout(self.quick_cash_widget)
         quick_cash_layout.setContentsMargins(0, 0, 0, 0)
@@ -150,7 +263,6 @@ class CheckoutDialog(QDialog):
         quick_cash_layout.addStretch()
         layout.addWidget(self.quick_cash_widget)
 
-        # Live change-due card (shown for CASH)
         self.change_card = QFrame()
         self.change_card.setObjectName("changeDueCard")
         change_layout = QHBoxLayout(self.change_card)
@@ -421,17 +533,39 @@ class POSPage(QWidget):
             QPushButton#cartQtyButton {
                 background-color: #EFF6FF;
                 color: #1D4ED8;
-                padding: 1px;
-                font-size: 14px;
+                border: 1px solid #BFDBFE;
+                border-radius: 5px;
+                padding: 0px;
+                font-size: 13px;
                 font-weight: 700;
             }
             QPushButton#cartQtyButton:hover {
                 background-color: #DBEAFE;
             }
+            QPushButton#cartQtyButton:disabled {
+                background-color: #F8FAFC;
+                color: #CBD5E1;
+                border-color: #E2E8F0;
+            }
+            QLineEdit#cartQtyInput {
+                background-color: #FFFFFF;
+                color: #172033;
+                border: 1px solid #CBD5E1;
+                border-radius: 5px;
+                padding: 0px 4px;
+                font-size: 12px;
+                font-weight: 700;
+            }
+            QLineEdit#cartQtyInput:focus {
+                border: 1.5px solid #2563EB;
+                background-color: #F8FAFC;
+            }
             QPushButton#cartRemoveButton {
                 background-color: #FEE2E2;
                 color: #B91C1C;
-                padding: 2px 4px;
+                border: none;
+                border-radius: 5px;
+                padding: 2px 6px;
                 font-size: 10px;
                 font-weight: 700;
             }
@@ -464,32 +598,32 @@ class POSPage(QWidget):
         if available_width <= 0:
             return
 
-        if available_width >= 520:
-            qty_width, price_width, total_width, actions_width = 52, 86, 96, 158
-            button_size, remove_width, button_gap = 28, 74, 4
-        elif available_width >= 430:
-            qty_width, price_width, total_width, actions_width = 46, 74, 84, 138
-            button_size, remove_width, button_gap = 25, 64, 3
+        if available_width >= 540:
+            qty_width, price_width, total_width, actions_width = 116, 82, 92, 74
+            btn_size, input_min, gap = 24, 38, 3
+        elif available_width >= 450:
+            qty_width, price_width, total_width, actions_width = 104, 72, 82, 66
+            btn_size, input_min, gap = 22, 34, 2
         else:
-            qty_width, price_width, total_width, actions_width = 42, 64, 72, 124
-            button_size, remove_width, button_gap = 23, 58, 2
+            qty_width, price_width, total_width, actions_width = 96, 64, 72, 60
+            btn_size, input_min, gap = 20, 30, 2
 
         fixed_width = qty_width + price_width + total_width + actions_width
         product_width = available_width - fixed_width
 
         if product_width < 80:
             difference = 80 - product_width
-            actions_reduction = min(difference, actions_width - 116)
-            actions_width -= actions_reduction
-            difference -= actions_reduction
+            qty_reduction = min(difference, qty_width - 86)
+            qty_width -= qty_reduction
+            difference -= qty_reduction
 
             if difference > 0:
-                total_reduction = min(difference, total_width - 65)
+                total_reduction = min(difference, total_width - 62)
                 total_width -= total_reduction
                 difference -= total_reduction
 
             if difference > 0:
-                price_reduction = min(difference, price_width - 55)
+                price_reduction = min(difference, price_width - 54)
                 price_width -= price_reduction
 
         self.cart_table.setColumnWidth(1, qty_width)
@@ -501,21 +635,15 @@ class POSPage(QWidget):
         )
 
         for row in range(self.cart_table.rowCount()):
-            widget = self.cart_table.cellWidget(row, 4)
-            if widget is None:
-                continue
+            stepper = self.cart_table.cellWidget(row, 1)
+            if isinstance(stepper, QuantityStepperWidget):
+                stepper.apply_compact_sizes(btn_size, input_min, gap)
 
-            buttons = widget.findChildren(QPushButton)
-            if len(buttons) != 3:
-                continue
-
-            buttons[0].setFixedSize(button_size, button_size)
-            buttons[1].setFixedSize(button_size, button_size)
-            buttons[2].setFixedSize(remove_width, button_size)
-
-            layout = widget.layout()
-            if layout is not None:
-                layout.setSpacing(button_gap)
+            remove_widget = self.cart_table.cellWidget(row, 4)
+            if remove_widget is not None:
+                btn = remove_widget.findChild(QPushButton)
+                if btn is not None:
+                    btn.setFixedHeight(btn_size + 2)
 
     def _add_summary_row(self, layout, caption_text, caption_obj, value_obj):
         row = QHBoxLayout()
@@ -687,7 +815,7 @@ class POSPage(QWidget):
 
         footer_hint = QLabel(
             "Tip: Click any product to add it to the current sale. "
-            "Double-click a cart item's QTY cell to set an exact quantity."
+            "Use − / + or type directly in QTY and press Enter."
         )
         footer_hint.setObjectName("muted")
         footer_hint.setWordWrap(True)
@@ -714,7 +842,7 @@ class POSPage(QWidget):
         right_layout.addLayout(cart_header)
 
         self.cart_table = create_table(
-            ["PRODUCT", "QTY", "PRICE", "TOTAL", "ACTIONS"],
+            ["PRODUCT", "QTY", "PRICE", "TOTAL", "ACTION"],
             resize_modes={
                 0: QHeaderView.ResizeMode.Stretch,
                 1: QHeaderView.ResizeMode.Fixed,
@@ -731,7 +859,6 @@ class POSPage(QWidget):
         self.cart_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
-        self.cart_table.cellDoubleClicked.connect(self._on_cart_cell_double_clicked)
 
         self.cart_empty = EmptyStateOverlay(
             self.cart_table,
@@ -836,6 +963,12 @@ class POSPage(QWidget):
         )
         self.search_button.setEnabled(active and not self.processing_product)
         self.search_input.setEnabled(active)
+
+        row_enabled = active and not self.processing_product and not self.processing_checkout
+        for row in range(self.cart_table.rowCount()):
+            stepper = self.cart_table.cellWidget(row, 1)
+            if isinstance(stepper, QuantityStepperWidget):
+                stepper.sync(stepper._current_qty, enabled=row_enabled)
 
     def _apply_sale_data(self, data):
         if not isinstance(data, dict):
@@ -1083,33 +1216,14 @@ class POSPage(QWidget):
             on_error=on_error,
         )
 
-    def _on_cart_cell_double_clicked(self, row, col):
-        if col != 1 or row < 0 or row >= len(self.cart):
-            return
+    def set_quantity(self, item_id, qty_text):
         if self.sale_id is None or self.processing_product:
             return
 
-        item = self.cart[row]
-        current_qty = float(item.get("quantity", 1))
-        product_name = item.get("product_name", "Item")
-
-        new_qty, ok = QInputDialog.getDouble(
-            self,
-            "Set Quantity",
-            f"Enter quantity for {product_name}:",
-            value=current_qty,
-            minValue=0.001,
-            maxValue=100000.0,
-            decimals=3,
-        )
-        if not ok or abs(new_qty - current_qty) < 0.0001:
-            return
-
-        qty_str = str(int(new_qty)) if float(new_qty).is_integer() else f"{new_qty:g}"
         self._mutate_cart(
             api_client.patch,
-            endpoints.pos_sale_item_detail(self.sale_id, item["id"]),
-            payload={"quantity": qty_str},
+            endpoints.pos_sale_item_detail(self.sale_id, item_id),
+            payload={"quantity": str(qty_text)},
         )
 
     def change_quantity(self, item_id, current_quantity, change):
@@ -1117,11 +1231,12 @@ class POSPage(QWidget):
         if new_quantity <= 0:
             return
 
-        self._mutate_cart(
-            api_client.patch,
-            endpoints.pos_sale_item_detail(self.sale_id, item_id),
-            payload={"quantity": str(new_quantity)},
+        qty_str = (
+            str(int(new_quantity))
+            if float(new_quantity).is_integer()
+            else f"{new_quantity:g}"
         )
+        self.set_quantity(item_id, qty_str)
 
     def remove_cart_item(self, item_id, product_name):
         if self.sale_id is None or self.processing_product:
@@ -1183,32 +1298,23 @@ class POSPage(QWidget):
                 on_error=lambda err: (handle_api_error(self, "POS Error", err), _after_one()),
             )
 
-    def _create_cart_actions_cell(self, item_id, product_name, quantity):
+    def _create_cart_qty_cell(self, item_id, quantity):
+        stepper = QuantityStepperWidget(quantity, parent=self.cart_table)
+        stepper.step_requested.connect(
+            lambda delta, iid=item_id, qty=quantity: self.change_quantity(iid, qty, delta)
+        )
+        stepper.commit_requested.connect(
+            lambda qty_text, iid=item_id: self.set_quantity(iid, qty_text)
+        )
+        return stepper
+
+    def _create_cart_actions_cell(self, item_id, product_name):
         action_widget = QWidget()
         action_widget.setStyleSheet("background: transparent;")
 
         action_layout = QHBoxLayout(action_widget)
         action_layout.setContentsMargins(3, 2, 3, 2)
-        action_layout.setSpacing(4)
-
-        decrease_button = QPushButton("−")
-        decrease_button.setObjectName("cartQtyButton")
-        decrease_button.setToolTip("Decrease quantity")
-        decrease_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        decrease_button.setEnabled(quantity > 1)
-        decrease_button.clicked.connect(
-            lambda checked=False, iid=item_id, qty=quantity:
-            self.change_quantity(iid, qty, -1)
-        )
-
-        increase_button = QPushButton("+")
-        increase_button.setObjectName("cartQtyButton")
-        increase_button.setToolTip("Increase quantity")
-        increase_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        increase_button.clicked.connect(
-            lambda checked=False, iid=item_id, qty=quantity:
-            self.change_quantity(iid, qty, 1)
-        )
+        action_layout.setSpacing(0)
 
         remove_button = QPushButton("Remove")
         remove_button.setObjectName("cartRemoveButton")
@@ -1219,8 +1325,6 @@ class POSPage(QWidget):
             self.remove_cart_item(iid, name)
         )
 
-        action_layout.addWidget(decrease_button)
-        action_layout.addWidget(increase_button)
         action_layout.addWidget(remove_button)
         return action_widget
 
@@ -1252,15 +1356,9 @@ class POSPage(QWidget):
             name_item = make_table_item(product_name)
             name_item.setToolTip(product_name)
 
-            quantity_text = (
-                str(int(quantity)) if quantity.is_integer() else str(quantity)
-            )
-            qty_item = make_table_item(quantity_text, align=Qt.AlignmentFlag.AlignCenter)
-            qty_item.setToolTip("Double-click to set exact quantity")
-
             rows.append([
                 name_item,
-                qty_item,
+                make_table_item(""),
                 make_table_item(f"{unit_price:,.2f}", align=RIGHT_ALIGN),
                 make_table_item(f"{line_total:,.2f}", align=RIGHT_ALIGN),
                 make_table_item(""),
@@ -1269,11 +1367,19 @@ class POSPage(QWidget):
 
         set_table_rows(self.cart_table, rows, row_data=self.cart)
 
+        row_enabled = (
+            self.sale_id is not None
+            and not self.processing_product
+            and not self.processing_checkout
+        )
         for row, (item_id, product_name, quantity) in enumerate(row_meta):
+            stepper = self._create_cart_qty_cell(item_id, quantity)
+            stepper.sync(quantity, enabled=row_enabled)
+            self.cart_table.setCellWidget(row, 1, stepper)
             self.cart_table.setCellWidget(
                 row,
                 4,
-                self._create_cart_actions_cell(item_id, product_name, quantity),
+                self._create_cart_actions_cell(item_id, product_name),
             )
             self.cart_table.setRowHeight(row, 54)
 
