@@ -31,16 +31,40 @@ QFrame#panel,
 QFrame#toolbarCard,
 QFrame#tableCard,
 QFrame#statCard,
-QFrame#summaryCard {
+QFrame#summaryCard,
+QFrame#chartCard {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 10px;
+}
+
+QFrame#statCard[clickable="true"]:hover {
+    background-color: #F8FAFC;
+    border: 1px solid #93C5FD;
 }
 
 QFrame#balanceCard {
     background-color: #EFF6FF;
     border: 1px solid #BFDBFE;
     border-radius: 10px;
+}
+
+QFrame#changeDueCard {
+    background-color: #ECFDF5;
+    border: 1px solid #A7F3D0;
+    border-radius: 10px;
+}
+
+QFrame#paginationBar {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    border-radius: 8px;
+}
+
+QFrame#emptyStateOverlay {
+    background-color: rgba(255, 255, 255, 235);
+    border: none;
+    border-radius: 8px;
 }
 
 QLabel {
@@ -63,10 +87,75 @@ QLabel#statCardValue {
 }
 
 QLabel#statDescription,
+QLabel#statCardSubtitle,
 QLabel#muted,
-QLabel#statusLabel {
+QLabel#statusLabel,
+QLabel#paginationSummary {
     color: #64748B;
     font-size: 12px;
+}
+
+QLabel#paginationPage {
+    color: #334155;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QLabel#emptyStateTitle {
+    color: #334155;
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QLabel#emptyStateSubtitle {
+    color: #64748B;
+    font-size: 12px;
+}
+
+QLabel#changeDueTitle {
+    color: #047857;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QLabel#changeDueValue {
+    color: #065F46;
+    font-size: 20px;
+    font-weight: 700;
+}
+
+QLabel#statusPill {
+    border-radius: 10px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+QLabel#connectionDot {
+    min-width: 9px;
+    max-width: 9px;
+    min-height: 9px;
+    max-height: 9px;
+    border-radius: 4px;
+    background-color: #94A3B8;
+}
+
+QLabel#connectionDot[online="true"] {
+    background-color: #10B981;
+}
+
+QLabel#connectionDot[online="false"] {
+    background-color: #EF4444;
+}
+
+QLabel#connectionLabel {
+    color: #64748B;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QLabel#connectionLabel[online="false"] {
+    color: #DC2626;
 }
 
 QLabel#sectionTitle {
@@ -100,7 +189,8 @@ QLineEdit,
 QTextEdit,
 QComboBox,
 QSpinBox,
-QDoubleSpinBox {
+QDoubleSpinBox,
+QDateEdit {
     background-color: #F8FAFC;
     color: #172033;
     border: 1px solid #CBD5E1;
@@ -115,7 +205,8 @@ QLineEdit:focus,
 QTextEdit:focus,
 QComboBox:focus,
 QSpinBox:focus,
-QDoubleSpinBox:focus {
+QDoubleSpinBox:focus,
+QDateEdit:focus {
     background-color: #FFFFFF;
     border: 1px solid #2563EB;
 }
@@ -124,7 +215,8 @@ QLineEdit:disabled,
 QTextEdit:disabled,
 QComboBox:disabled,
 QSpinBox:disabled,
-QDoubleSpinBox:disabled {
+QDoubleSpinBox:disabled,
+QDateEdit:disabled {
     background-color: #F1F5F9;
     color: #94A3B8;
 }
@@ -153,6 +245,26 @@ QPushButton:hover {
 
 QPushButton:disabled {
     background-color: #E2E8F0;
+    color: #94A3B8;
+}
+
+QPushButton#paginationButton {
+    background-color: #F1F5F9;
+    color: #334155;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#paginationButton:hover {
+    background-color: #E2E8F0;
+}
+
+QPushButton#paginationButton:disabled {
+    background-color: #F8FAFC;
+    border-color: #E2E8F0;
     color: #94A3B8;
 }
 

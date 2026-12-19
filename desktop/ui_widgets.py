@@ -1,5 +1,7 @@
-from PySide6.QtCore import Qt, QSize, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QIcon
+import math
+
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -10,14 +12,28 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from api_client import api_client
 from async_helpers import BusyLock, handle_api_error
 from formatters import extract_results
+from settings_store import settings_store
+
+
+STATUS_BG_MAP = {
+    "#15803D": "#DCFCE7",
+    "#059669": "#DCFCE7",
+    "#DC2626": "#FEE2E2",
+    "#D97706": "#FEF3C7",
+    "#2563EB": "#EFF6FF",
+    "#7C3AED": "#F3E8FF",
+    "#64748B": "#F1F5F9",
+}
 
 
 def create_table(
@@ -108,26 +124,323 @@ def get_selected_row_data(table, col=0):
     return item.data(Qt.ItemDataRole.UserRole)
 
 
-def create_stat_card(title, value="0", accent_color=None):
-    card = QFrame()
-    card.setObjectName("statCard")
+class StatCard(QFrame):
 
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(16, 14, 16, 14)
-    layout.setSpacing(6)
+    clicked = Signal()
 
-    title_label = QLabel(title)
-    title_label.setObjectName("statCardTitle")
+    def __init__(
+        self,
+        title,
+        value="0",
+        accent_color=None,
+        subtitle=None,
+        clickable=False,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self._clickable = bool(clickable)
+        self._pressed = False
 
-    value_label = QLabel(str(value))
-    value_label.setObjectName("statCardValue")
-    if accent_color:
-        value_label.setStyleSheet(f"color: {accent_color};")
+        self.setObjectName("statCard")
+        self.setProperty("clickable", self._clickable)
+        if self._clickable:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    layout.addWidget(title_label)
-    layout.addWidget(value_label)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(6)
 
-    return card, value_label
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("statCardTitle")
+        layout.addWidget(self.title_label)
+
+        self.value_label = QLabel(str(value))
+        self.value_label.setObjectName("statCardValue")
+        if accent_color:
+            self.value_label.setStyleSheet(f"color: {accent_color};")
+        layout.addWidget(self.value_label)
+
+        self.subtitle_label = None
+        if subtitle is not None:
+            self.subtitle_label = QLabel(str(subtitle))
+            self.subtitle_label.setObjectName("statCardSubtitle")
+            layout.addWidget(self.subtitle_label)
+
+    def set_value(self, value):
+        self.value_label.setText(str(value))
+
+    def set_subtitle(self, text):
+        if self.subtitle_label is None:
+            self.subtitle_label = QLabel(str(text))
+            self.subtitle_label.setObjectName("statCardSubtitle")
+            self.layout().addWidget(self.subtitle_label)
+        else:
+            self.subtitle_label.setText(str(text))
+
+    def mousePressEvent(self, event):
+        if self._clickable and event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = True
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if (
+            self._clickable
+            and self._pressed
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self._pressed = False
+            if self.rect().contains(event.position().toPoint()):
+                self.clicked.emit()
+            event.accept()
+            return
+        self._pressed = False
+        super().mouseReleaseEvent(event)
+
+
+def create_stat_card(
+    title,
+    value="0",
+    accent_color=None,
+    subtitle=None,
+    clickable=False,
+    on_click=None,
+):
+    card = StatCard(
+        title=title,
+        value=value,
+        accent_color=accent_color,
+        subtitle=subtitle,
+        clickable=clickable or callable(on_click),
+    )
+    if callable(on_click):
+        card.clicked.connect(on_click)
+    return card, card.value_label
+
+
+class StatusPill(QLabel):
+
+    def __init__(self, text, color="#2563EB", bg_color=None, parent=None):
+        super().__init__(str(text), parent)
+        self.setObjectName("statusPill")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.set_status(text, color, bg_color)
+
+    def set_status(self, text, color="#2563EB", bg_color=None):
+        self.setText(str(text))
+        fg = str(color or "#2563EB").upper()
+        bg = bg_color or STATUS_BG_MAP.get(fg, "#EFF6FF")
+        self.setStyleSheet(
+            f"background-color: {bg}; color: {fg}; "
+            "border-radius: 10px; padding: 3px 10px; "
+            "font-size: 11px; font-weight: 700;"
+        )
+
+
+def make_status_cell(text, color="#2563EB", bg_color=None):
+    container = QWidget()
+    layout = QHBoxLayout(container)
+    layout.setContentsMargins(6, 4, 6, 4)
+    layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    layout.addWidget(StatusPill(text, color=color, bg_color=bg_color))
+    return container
+
+
+class EmptyStateOverlay(QFrame):
+
+    def __init__(
+        self,
+        target,
+        title="No records found",
+        subtitle="Try adjusting your search or filters.",
+    ):
+        host = (
+            target.viewport()
+            if isinstance(target, QAbstractItemView)
+            else target
+        )
+        super().__init__(host)
+        self._host = host
+        self._default_title = title
+        self._default_subtitle = subtitle
+
+        self.setObjectName("emptyStateOverlay")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(6)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("emptyStateTitle")
+        self.title_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.title_label.setWordWrap(True)
+
+        self.subtitle_label = QLabel(subtitle)
+        self.subtitle_label.setObjectName("emptyStateSubtitle")
+        self.subtitle_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.subtitle_label.setWordWrap(True)
+
+        layout.addWidget(self.title_label)
+        layout.addWidget(self.subtitle_label)
+
+        self._host.installEventFilter(self)
+        self.hide()
+
+    def eventFilter(self, watched, event):
+        if watched is self._host and event.type() == QEvent.Type.Resize:
+            self.setGeometry(self._host.rect())
+        return super().eventFilter(watched, event)
+
+    def show_empty(self, title=None, subtitle=None):
+        self.title_label.setText(
+            self._default_title if title is None else str(title)
+        )
+        sub = self._default_subtitle if subtitle is None else str(subtitle)
+        self.subtitle_label.setText(sub)
+        self.subtitle_label.setVisible(bool(sub))
+        self.setGeometry(self._host.rect())
+        self.show()
+        self.raise_()
+
+    def show_loading(self, message="Loading records..."):
+        self.show_empty(title=message, subtitle="")
+
+    def hide_overlay(self):
+        self.hide()
+
+    def set_visible_for_count(self, count, title=None, subtitle=None):
+        if count <= 0:
+            self.show_empty(title=title, subtitle=subtitle)
+        else:
+            self.hide_overlay()
+
+
+class PaginationBar(QFrame):
+
+    page_changed = Signal(int)
+
+    def __init__(self, page_size=None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("paginationBar")
+
+        self._page = 1
+        self._page_size = (
+            settings_store.page_size if page_size is None else max(1, int(page_size))
+        )
+        self._total_count = 0
+        self._total_pages = 1
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(10)
+
+        self.summary_label = QLabel("Showing 0 records")
+        self.summary_label.setObjectName("paginationSummary")
+        layout.addWidget(self.summary_label)
+
+        layout.addStretch()
+
+        self.prev_button = QPushButton("Previous")
+        self.prev_button.setObjectName("paginationButton")
+        self.prev_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_button.setMinimumHeight(32)
+        self.prev_button.setMinimumWidth(84)
+        self.prev_button.clicked.connect(self._go_prev)
+
+        self.page_label = QLabel("Page 1 of 1")
+        self.page_label.setObjectName("paginationPage")
+        self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.page_label.setMinimumWidth(92)
+
+        self.next_button = QPushButton("Next")
+        self.next_button.setObjectName("paginationButton")
+        self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_button.setMinimumHeight(32)
+        self.next_button.setMinimumWidth(84)
+        self.next_button.clicked.connect(self._go_next)
+
+        layout.addWidget(self.prev_button)
+        layout.addWidget(self.page_label)
+        layout.addWidget(self.next_button)
+
+        self._refresh_controls(has_prev=False, has_next=False)
+
+    @property
+    def current_page(self):
+        return self._page
+
+    @property
+    def page_size(self):
+        return self._page_size
+
+    def set_page_size(self, page_size):
+        self._page_size = max(1, int(page_size))
+
+    def reset(self):
+        self._page = 1
+        self.update_state(1, 0)
+
+    def update_state(
+        self,
+        page,
+        total_count,
+        *,
+        page_size=None,
+        visible_count=None,
+        has_next=None,
+        has_prev=None,
+    ):
+        if page_size is not None:
+            self._page_size = max(1, int(page_size))
+
+        self._total_count = max(0, int(total_count))
+        self._total_pages = max(1, math.ceil(self._total_count / self._page_size))
+        self._page = max(1, min(int(page), self._total_pages))
+
+        if self._total_count == 0:
+            self.summary_label.setText("Showing 0 records")
+        else:
+            start = (self._page - 1) * self._page_size + 1
+            if visible_count is not None:
+                end = min(self._total_count, start + max(0, int(visible_count)) - 1)
+            else:
+                end = min(self._total_count, self._page * self._page_size)
+            self.summary_label.setText(
+                f"Showing {start}-{end} of {self._total_count}"
+            )
+
+        self.page_label.setText(f"Page {self._page} of {self._total_pages}")
+
+        can_prev = self._page > 1 if has_prev is None else bool(has_prev)
+        can_next = (
+            self._page < self._total_pages if has_next is None else bool(has_next)
+        )
+        self._refresh_controls(has_prev=can_prev, has_next=can_next)
+
+    def _refresh_controls(self, has_prev, has_next):
+        self.prev_button.setEnabled(has_prev)
+        self.next_button.setEnabled(has_next)
+
+    def _go_prev(self):
+        if self._page > 1:
+            self._page -= 1
+            self.page_changed.emit(self._page)
+
+    def _go_next(self):
+        if self._page < self._total_pages:
+            self._page += 1
+            self.page_changed.emit(self._page)
+
+
+def bind_refresh_shortcut(widget, callback, key_sequence=Qt.Key.Key_F5):
+    shortcut = QShortcut(QKeySequence(key_sequence), widget)
+    shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+    shortcut.activated.connect(callback)
+    return shortcut
 
 
 class DebouncedSearchBar(QLineEdit):
@@ -148,6 +461,14 @@ class DebouncedSearchBar(QLineEdit):
         self.textChanged.connect(self._on_text_changed)
         self.returnPressed.connect(self.trigger_now)
 
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key.Key_Escape and self.text():
+            self.clear()
+            self.trigger_now()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
     def _on_text_changed(self, _text):
         self._timer.start()
 
@@ -159,8 +480,17 @@ class DebouncedSearchBar(QLineEdit):
         self._emit_search()
 
 
-def populate_combo(combo, items, label_fn=None, value_key="id", empty_label=None, selected_value=None):
-    previous_value = selected_value if selected_value is not None else combo.currentData()
+def populate_combo(
+    combo,
+    items,
+    label_fn=None,
+    value_key="id",
+    empty_label=None,
+    selected_value=None,
+):
+    previous_value = (
+        selected_value if selected_value is not None else combo.currentData()
+    )
 
     combo.blockSignals(True)
     combo.clear()

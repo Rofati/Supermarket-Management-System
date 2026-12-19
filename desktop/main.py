@@ -5,10 +5,12 @@ from pathlib import Path
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 
+import endpoints
 from api_client import api_client
 from dashboard import DashboardWindow
 from login import LoginWindow
 from notifications import Notification
+from settings_store import APP_NAME, ORG_NAME
 from theme import APP_STYLESHEET, resource_path
 
 
@@ -66,14 +68,22 @@ class AppWindow(QMainWindow):
             return
 
         self._handling_unauthorized = True
-        self.handle_logout()
+        self.handle_logout(notify_server=False)
         Notification.warning(
             self,
             "Session Expired",
             "Your session has expired. Please login again.",
         )
 
-    def handle_logout(self):
+    def handle_logout(self, notify_server=True):
+        if notify_server and api_client.token:
+            api_client.post(
+                endpoints.AUTH_LOGOUT,
+                auth=True,
+                timeout=4,
+                track_connection=False,
+            )
+
         api_client.clear_session()
         self.stack.setCurrentWidget(self.login_page)
         self.setWindowTitle(LOGIN_TITLE)
@@ -101,8 +111,8 @@ def main():
     _configure_windows_app_id()
 
     app = QApplication(sys.argv)
-    app.setApplicationName("RA Supermarket")
-    app.setOrganizationName("RA Technologies")
+    app.setApplicationName(APP_NAME)
+    app.setOrganizationName(ORG_NAME)
     app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(APP_STYLESHEET)
 

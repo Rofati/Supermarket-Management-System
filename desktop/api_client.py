@@ -4,12 +4,14 @@ import os
 from typing import Any, Callable, Optional, Union
 
 import requests
-from PySide6.QtCore import QObject, QRunnable, QSettings, Qt, QThreadPool, Signal, Slot
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal, Slot
 from PySide6.QtGui import QPixmap
 from shiboken6 import isValid
 
+import endpoints
+from settings_store import settings_store
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8000"
+
 AUTH_HEADER_PREFIX = "Token"
 
 
@@ -22,17 +24,22 @@ class APIError:
     payload: Any = None
 
 
-def _extract_error_message(response: requests.Response) -> str:
+def _parse_error_response(response: requests.Response) -> tuple[str, Any]:
     try:
         data = response.json()
     except ValueError:
         text = response.text.strip()
-        return text if text and len(text) < 300 else f"Request failed (HTTP {response.status_code})."
+        message = (
+            text
+            if text and len(text) < 300
+            else f"Request failed (HTTP {response.status_code})."
+        )
+        return message, None
 
     if isinstance(data, dict):
         for key in ("error", "detail", "message"):
             if key in data and data[key]:
-                return str(data[key])
+                return str(data[key]), data
 
         parts = []
         for field, value in data.items():
@@ -42,12 +49,12 @@ def _extract_error_message(response: requests.Response) -> str:
             elif value:
                 parts.append(f"{label}: {value}")
         if parts:
-            return "\n".join(parts)
+            return "\n".join(parts), data
 
     if isinstance(data, list) and data:
-        return "\n".join(str(item) for item in data)
+        return "\n".join(str(item) for item in data), data
 
-    return f"Request failed (HTTP {response.status_code})."
+    return f"Request failed (HTTP {response.status_code}).", data
 
 
 class _WorkerSignals(QObject):
@@ -68,7 +75,7 @@ class _APIWorker(QRunnable):
         data: Optional[dict] = None,
         file_paths: Optional[dict[str, str]] = None,
         expect_bytes: bool = False,
-        timeout: int = 10,
+        timeout: int = 15,
     ):
         super().__init__()
         self.setAutoDelete(False)
@@ -122,21 +129,25 @@ class _APIWorker(QRunnable):
                             )
                         )
             elif response.status_code == 401:
+                message, payload = _parse_error_response(response)
                 self.signals.error.emit(
                     APIError(
                         kind="auth",
                         title="Authentication Required",
-                        message=_extract_error_message(response),
+                        message=message,
                         status_code=401,
+                        payload=payload,
                     )
                 )
             else:
+                message, payload = _parse_error_response(response)
                 self.signals.error.emit(
                     APIError(
                         kind="http",
                         title="Request Failed",
-                        message=_extract_error_message(response),
+                        message=message,
                         status_code=response.status_code,
+                        payload=payload,
                     )
                 )
 
@@ -197,6 +208,7 @@ class _MainThreadDispatcher(QObject):
         on_finished: Optional[Callable[[], None]],
         owner: Optional[QObject],
         on_unauthorized: Optional[Callable[[], None]],
+        on_reachability: Optional[Callable[[bool], None]],
         cleanup: Callable[[], None],
     ):
         super().__init__()
@@ -206,6 +218,7 @@ class _MainThreadDispatcher(QObject):
         self.on_finished = on_finished
         self.owner = owner
         self.on_unauthorized = on_unauthorized
+        self.on_reachability = on_reachability
         self.cleanup = cleanup
 
         worker.signals.success.connect(self._handle_success)
@@ -217,11 +230,18 @@ class _MainThreadDispatcher(QObject):
 
     @Slot(object)
     def _handle_success(self, data):
+        if self.on_reachability:
+            self.on_reachability(True)
         if self._owner_alive() and self.on_success:
             self.on_success(data)
 
     @Slot(object)
     def _handle_error(self, err: APIError):
+        if self.on_reachability:
+            if err.kind in ("connection", "timeout"):
+                self.on_reachability(False)
+            elif err.kind in ("http", "auth", "parse"):
+                self.on_reachability(True)
         if err.kind == "auth" and self.on_unauthorized:
             self.on_unauthorized()
         if self._owner_alive() and self.on_error:
@@ -239,29 +259,38 @@ class _MainThreadDispatcher(QObject):
 class APIClient(QObject):
 
     unauthorized = Signal()
+    connection_changed = Signal(bool)
 
     def __init__(self):
         super().__init__()
-        self.settings = QSettings("RA Technologies", "RA Supermarket")
         self.thread_pool = QThreadPool.globalInstance()
         self._active_dispatchers: set[_MainThreadDispatcher] = set()
         self._image_cache: dict[tuple[str, Optional[int], Optional[int]], QPixmap] = {}
+        self._is_online: bool = True
 
         self.token: Optional[str] = None
         self.user_data: dict = {}
 
+        settings_store.api_url_changed.connect(self._on_api_url_changed)
+
+    def _on_api_url_changed(self, _new_url: str):
+        self.clear_image_cache()
+
+    @property
+    def is_online(self) -> bool:
+        return self._is_online
+
+    def _set_online(self, online: bool):
+        if self._is_online != online:
+            self._is_online = online
+            self.connection_changed.emit(online)
+
     @property
     def base_url(self) -> str:
-        url = str(self.settings.value("server/base_url", DEFAULT_BASE_URL) or DEFAULT_BASE_URL)
-        return url.strip().rstrip("/")
+        return settings_store.api_base_url
 
     def set_base_url(self, url: str):
-        cleaned = url.strip().rstrip("/")
-        if cleaned and not cleaned.startswith(("http://", "https://")):
-            cleaned = f"http://{cleaned}"
-        self.settings.setValue("server/base_url", cleaned or DEFAULT_BASE_URL)
-        self.settings.sync()
-        self.clear_image_cache()
+        settings_store.api_base_url = url
 
     def build_url(self, endpoint: str) -> str:
         if endpoint.startswith(("http://", "https://")):
@@ -322,7 +351,8 @@ class APIClient(QObject):
         file_paths: Optional[dict[str, str]] = None,
         expect_bytes: bool = False,
         auth: bool = True,
-        timeout: int = 10,
+        timeout: Optional[int] = None,
+        track_connection: bool = True,
         owner: Optional[QObject] = None,
         on_success: Optional[Callable[[Any], None]] = None,
         on_error: Optional[Callable[[APIError], None]] = None,
@@ -334,6 +364,10 @@ class APIClient(QObject):
         if auth and self.token:
             headers["Authorization"] = f"{AUTH_HEADER_PREFIX} {self.token}"
 
+        effective_timeout = (
+            settings_store.api_timeout if timeout is None else timeout
+        )
+
         worker = _APIWorker(
             method=method.upper(),
             url=self.build_url(endpoint),
@@ -343,7 +377,7 @@ class APIClient(QObject):
             data=data,
             file_paths=file_paths,
             expect_bytes=expect_bytes,
-            timeout=timeout,
+            timeout=effective_timeout,
         )
 
         dispatcher_ref = []
@@ -359,6 +393,7 @@ class APIClient(QObject):
             on_finished=on_finished,
             owner=owner,
             on_unauthorized=self._emit_unauthorized if auth else None,
+            on_reachability=self._set_online if track_connection else None,
             cleanup=cleanup,
         )
         dispatcher_ref.append(dispatcher)
@@ -381,7 +416,14 @@ class APIClient(QObject):
     def delete(self, endpoint: str, **kwargs):
         self.request("DELETE", endpoint, **kwargs)
 
-    def get_bytes(self, endpoint: str, *, auth: bool = False, timeout: int = 10, **kwargs):
+    def get_bytes(
+        self,
+        endpoint: str,
+        *,
+        auth: bool = False,
+        timeout: Optional[int] = None,
+        **kwargs,
+    ):
         self.request(
             "GET",
             endpoint,
@@ -391,13 +433,50 @@ class APIClient(QObject):
             **kwargs,
         )
 
+    def check_connection(
+        self,
+        *,
+        base_url: Optional[str] = None,
+        owner: Optional[QObject] = None,
+        on_result: Optional[Callable[[bool, str], None]] = None,
+        timeout: int = 5,
+    ):
+        custom_target = base_url is not None
+        if custom_target:
+            normalized = settings_store.normalize_url(base_url)
+            target = f"{normalized}{endpoints.API_HEALTH}"
+        else:
+            target = endpoints.API_HEALTH
+
+        def handle_success(_data):
+            if on_result:
+                on_result(True, "Connected to server.")
+
+        def handle_error(err: APIError):
+            if err.kind in ("auth", "http"):
+                if on_result:
+                    on_result(True, "Server reachable.")
+            elif on_result:
+                on_result(False, err.message)
+
+        self.request(
+            "GET",
+            target,
+            auth=not custom_target and self.token is not None,
+            timeout=timeout,
+            track_connection=not custom_target,
+            owner=owner,
+            on_success=handle_success,
+            on_error=handle_error,
+        )
+
     def get_pixmap(
         self,
         image_url: str,
         *,
         size: Optional[Union[int, tuple[int, int]]] = None,
         auth: bool = False,
-        timeout: int = 10,
+        timeout: Optional[int] = None,
         owner: Optional[QObject] = None,
         on_success: Optional[Callable[[QPixmap], None]] = None,
         on_error: Optional[Callable[[APIError], None]] = None,

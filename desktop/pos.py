@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -22,10 +23,13 @@ from PySide6.QtWidgets import (
 import endpoints
 from api_client import APIError, api_client
 from async_helpers import RequestGuard, handle_api_error
-from formatters import extract_results, format_ksh
+from formatters import extract_results, format_currency, to_decimal
 from notifications import Notification
+from receipts import show_receipt
+from settings_store import settings_store
 from ui_widgets import (
     DebouncedSearchBar,
+    EmptyStateOverlay,
     create_table,
     make_table_item,
     set_table_rows,
@@ -42,11 +46,13 @@ class CheckoutDialog(QDialog):
         super().__init__(parent)
 
         self.sale_reference = sale_reference
-        self.balance = Decimal(str(balance))
+        self.balance = to_decimal(balance)
         self.payment_payload = None
+        self.cash_tendered = None
+        self.change_due = Decimal("0.00")
 
         self.setWindowTitle("Customer Checkout")
-        self.setMinimumWidth(440)
+        self.setMinimumWidth(460)
         self.setModal(True)
 
         self.setStyleSheet("""
@@ -67,7 +73,7 @@ class CheckoutDialog(QDialog):
     def build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
-        layout.setSpacing(16)
+        layout.setSpacing(14)
 
         heading = QLabel("Complete Customer Sale")
         heading.setObjectName("checkoutHeading")
@@ -88,7 +94,7 @@ class CheckoutDialog(QDialog):
         balance_caption = QLabel("OUTSTANDING BALANCE")
         balance_caption.setObjectName("balanceCaption")
 
-        balance_amount = QLabel(format_ksh(self.balance))
+        balance_amount = QLabel(format_currency(self.balance))
         balance_amount.setObjectName("balanceAmount")
 
         balance_layout.addWidget(balance_caption)
@@ -101,21 +107,68 @@ class CheckoutDialog(QDialog):
         self.method_combo = QComboBox()
         self.method_combo.addItems(PAYMENT_METHODS)
 
+        currency = settings_store.currency_symbol
+
         self.amount_input = QLineEdit()
-        self.amount_input.setPlaceholderText("Enter amount")
+        self.amount_input.setPlaceholderText("Enter amount to apply")
         self.amount_input.setText(f"{self.balance:.2f}")
 
+        self.tendered_label = QLabel(f"Cash Tendered ({currency})")
+        self.tendered_input = QLineEdit()
+        self.tendered_input.setPlaceholderText("Optional: e.g. 1000.00")
+
+        self.reference_label = QLabel("Transaction Reference")
         self.reference_input = QLineEdit()
-        self.reference_input.setPlaceholderText("Enter transaction reference if applicable")
+        self.reference_input.setPlaceholderText("M-Pesa code or card ref (optional)")
 
         form.addRow("Payment Method", self.method_combo)
-        form.addRow("Amount Received (KSh)", self.amount_input)
-        form.addRow("Transaction Reference", self.reference_input)
+        form.addRow(f"Amount Applied ({currency})", self.amount_input)
+        form.addRow(self.tendered_label, self.tendered_input)
+        form.addRow(self.reference_label, self.reference_input)
         layout.addLayout(form)
 
+        # Quick-cash preset buttons (shown for CASH)
+        self.quick_cash_widget = QWidget()
+        quick_cash_layout = QHBoxLayout(self.quick_cash_widget)
+        quick_cash_layout.setContentsMargins(0, 0, 0, 0)
+        quick_cash_layout.setSpacing(6)
+
+        exact_btn = QPushButton("Exact")
+        exact_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        exact_btn.clicked.connect(self._set_exact_cash)
+        quick_cash_layout.addWidget(exact_btn)
+
+        for denom in (100, 200, 500, 1000, 2000):
+            if Decimal(denom) >= self.balance:
+                btn = QPushButton(f"{denom:,}")
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(
+                    lambda _checked=False, d=denom: self._set_tendered(d)
+                )
+                quick_cash_layout.addWidget(btn)
+
+        quick_cash_layout.addStretch()
+        layout.addWidget(self.quick_cash_widget)
+
+        # Live change-due card (shown for CASH)
+        self.change_card = QFrame()
+        self.change_card.setObjectName("changeDueCard")
+        change_layout = QHBoxLayout(self.change_card)
+        change_layout.setContentsMargins(16, 10, 16, 10)
+
+        change_title = QLabel("CHANGE DUE")
+        change_title.setObjectName("changeDueTitle")
+        self.change_value_label = QLabel(format_currency(0))
+        self.change_value_label.setObjectName("changeDueValue")
+
+        change_layout.addWidget(change_title)
+        change_layout.addStretch()
+        change_layout.addWidget(self.change_value_label)
+        layout.addWidget(self.change_card)
+
         hint = QLabel(
-            "For split payments, enter the amount received through this method. "
-            "You can record another payment for the remaining balance."
+            "For split payments, lower the Amount Applied to record a partial "
+            "payment, then click Complete Sale again for the remaining balance."
         )
         hint.setWordWrap(True)
         hint.setObjectName("muted")
@@ -135,30 +188,73 @@ class CheckoutDialog(QDialog):
         cancel_button.setMinimumHeight(40)
         cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        self.amount_input.textChanged.connect(self._update_payment_button)
-        self._update_payment_button()
+        self.method_combo.currentTextChanged.connect(self._on_method_changed)
+        self.amount_input.textChanged.connect(self._update_payment_state)
+        self.tendered_input.textChanged.connect(self._update_payment_state)
+
+        self._on_method_changed(self.method_combo.currentText())
+        self._update_payment_state()
 
         buttons.accepted.connect(self._validate_and_accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def _current_payment_amount(self):
-        raw = self.amount_input.text().strip().replace(",", "").replace(" ", "")
+    def _set_exact_cash(self):
+        self.amount_input.setText(f"{self.balance:.2f}")
+        self.tendered_input.setText(f"{self.balance:.2f}")
+
+    def _set_tendered(self, amount):
+        self.tendered_input.setText(f"{Decimal(amount):.2f}")
+
+    def _on_method_changed(self, method):
+        is_cash = method == "CASH"
+        self.tendered_label.setVisible(is_cash)
+        self.tendered_input.setVisible(is_cash)
+        self.quick_cash_widget.setVisible(is_cash)
+        self.change_card.setVisible(is_cash)
+
+        if is_cash:
+            self.reference_input.setPlaceholderText("Optional note")
+        elif method == "MPESA":
+            self.reference_input.setPlaceholderText("e.g. SHK7A9B2C1")
+        else:
+            self.reference_input.setPlaceholderText("Card slip / approval code")
+
+        self._update_payment_state()
+
+    def _parse_amount(self, text):
+        raw = text.strip().replace(",", "").replace(" ", "")
+        if not raw:
+            return None
         try:
             return Decimal(raw)
         except (InvalidOperation, TypeError, ValueError):
-            return Decimal("0")
+            return None
 
-    def _update_payment_button(self, _value=None):
-        if self._current_payment_amount() >= self.balance - Decimal("0.009"):
+    def _update_payment_state(self, _value=None):
+        applied = self._parse_amount(self.amount_input.text()) or Decimal("0")
+        if applied >= self.balance - Decimal("0.009"):
             self.pay_button.setText("Pay & Complete Sale")
         else:
             self.pay_button.setText("Record Partial Payment")
 
-    def _validate_and_accept(self):
-        payment_amount = self._current_payment_amount().quantize(Decimal("0.01"))
+        if self.method_combo.currentText() == "CASH":
+            tendered = self._parse_amount(self.tendered_input.text())
+            if tendered is not None and tendered >= applied:
+                change = (tendered - applied).quantize(Decimal("0.01"))
+                self.change_value_label.setText(format_currency(change))
+                self.change_value_label.setStyleSheet("")
+            elif tendered is not None and tendered < applied:
+                shortfall = (applied - tendered).quantize(Decimal("0.01"))
+                self.change_value_label.setText(f"Short {format_currency(shortfall)}")
+                self.change_value_label.setStyleSheet("color: #DC2626;")
+            else:
+                self.change_value_label.setText(format_currency(0))
+                self.change_value_label.setStyleSheet("")
 
-        if payment_amount <= Decimal("0"):
+    def _validate_and_accept(self):
+        parsed_applied = self._parse_amount(self.amount_input.text())
+        if parsed_applied is None or parsed_applied <= Decimal("0"):
             Notification.warning(
                 self,
                 "Invalid Payment",
@@ -166,6 +262,8 @@ class CheckoutDialog(QDialog):
             )
             self.amount_input.setFocus()
             return
+
+        payment_amount = parsed_applied.quantize(Decimal("0.01"))
 
         if payment_amount > self.balance + Decimal("0.009"):
             Notification.warning(
@@ -176,8 +274,28 @@ class CheckoutDialog(QDialog):
             self.amount_input.setFocus()
             return
 
+        method = self.method_combo.currentText()
+        if method == "CASH":
+            tendered = self._parse_amount(self.tendered_input.text())
+            if tendered is not None:
+                if tendered < payment_amount - Decimal("0.009"):
+                    Notification.warning(
+                        self,
+                        "Insufficient Cash",
+                        "Cash tendered is less than the amount applied.",
+                    )
+                    self.tendered_input.setFocus()
+                    return
+                self.cash_tendered = tendered.quantize(Decimal("0.01"))
+                self.change_due = max(
+                    Decimal("0.00"), self.cash_tendered - payment_amount
+                ).quantize(Decimal("0.01"))
+            else:
+                self.cash_tendered = None
+                self.change_due = Decimal("0.00")
+
         self.payment_payload = {
-            "method": self.method_combo.currentText(),
+            "method": method,
             "amount": str(payment_amount),
             "reference": self.reference_input.text().strip(),
         }
@@ -197,6 +315,8 @@ class POSPage(QWidget):
         self.cart = []
         self.payments = []
         self.sale_data = {}
+        self._last_cash_tendered = None
+        self._last_change_due = None
 
         self.subtotal = 0.0
         self.total_amount = 0.0
@@ -403,7 +523,7 @@ class POSPage(QWidget):
         caption = QLabel(caption_text)
         caption.setObjectName(caption_obj)
 
-        value_label = QLabel("KSh 0.00")
+        value_label = QLabel(format_currency(0))
         value_label.setObjectName(value_obj)
 
         row.addWidget(caption)
@@ -537,7 +657,7 @@ class POSPage(QWidget):
         left_layout.addLayout(results_heading)
 
         self.product_results = create_table(
-            ["IMAGE", "PRODUCT", "BARCODE", "PRICE (KSH)", "STOCK"],
+            ["IMAGE", "PRODUCT", "BARCODE", f"PRICE ({settings_store.currency_symbol.upper()})", "STOCK"],
             resize_modes={
                 0: QHeaderView.ResizeMode.Fixed,
                 1: QHeaderView.ResizeMode.Stretch,
@@ -556,11 +676,18 @@ class POSPage(QWidget):
         self.product_results.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.product_results.cellClicked.connect(self.add_product_from_row)
 
+        self.products_empty = EmptyStateOverlay(
+            self.product_results,
+            title="Scan a barcode or search products",
+            subtitle="Matching items will appear here for quick addition.",
+        )
+        self.products_empty.show_empty()
+
         left_layout.addWidget(self.product_results, 1)
 
         footer_hint = QLabel(
             "Tip: Click any product to add it to the current sale. "
-            "Barcode scanners work directly in the search field."
+            "Double-click a cart item's QTY cell to set an exact quantity."
         )
         footer_hint.setObjectName("muted")
         footer_hint.setWordWrap(True)
@@ -604,6 +731,14 @@ class POSPage(QWidget):
         self.cart_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
+        self.cart_table.cellDoubleClicked.connect(self._on_cart_cell_double_clicked)
+
+        self.cart_empty = EmptyStateOverlay(
+            self.cart_table,
+            title="Your cart is empty",
+            subtitle="Scan a barcode or click a product on the left to begin.",
+        )
+        self.cart_empty.show_empty()
 
         right_layout.addWidget(self.cart_table, 1)
 
@@ -637,6 +772,12 @@ class POSPage(QWidget):
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
 
+        self.void_button = QPushButton("Void / Clear")
+        self.void_button.setObjectName("dangerSoftButton")
+        self.void_button.setMinimumHeight(42)
+        self.void_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.void_button.clicked.connect(self.void_current_sale)
+
         self.new_sale_button = QPushButton("New Sale")
         self.new_sale_button.setMinimumHeight(42)
         self.new_sale_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -648,6 +789,7 @@ class POSPage(QWidget):
         self.checkout_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.checkout_button.clicked.connect(self.complete_sale)
 
+        action_row.addWidget(self.void_button)
         action_row.addWidget(self.new_sale_button)
         action_row.addWidget(self.checkout_button, 1)
         right_layout.addLayout(action_row)
@@ -682,6 +824,13 @@ class POSPage(QWidget):
         self.checkout_button.setEnabled(
             active and bool(self.cart) and not self.processing_checkout
         )
+        self.void_button.setEnabled(
+            active
+            and bool(self.cart)
+            and self.total_paid <= 0.009
+            and not self.processing_product
+            and not self.processing_checkout
+        )
         self.new_sale_button.setEnabled(
             not active and not self.starting_sale and not self.processing_checkout
         )
@@ -704,6 +853,8 @@ class POSPage(QWidget):
             return
 
         self.starting_sale = True
+        self._last_cash_tendered = None
+        self._last_change_due = None
         self.set_sale_status("STARTING SALE...", "loading")
         self.update_sale_controls()
 
@@ -733,6 +884,10 @@ class POSPage(QWidget):
             self._search_guard.next()
             self.product_results.setRowCount(0)
             self.results_count_label.setText("0 products")
+            self.products_empty.show_empty(
+                title="Scan a barcode or search products",
+                subtitle="Matching items will appear here for quick addition.",
+            )
 
     def search_product(self, show_feedback=True):
         query = self.search_input.text().strip()
@@ -777,6 +932,7 @@ class POSPage(QWidget):
             self.results_count_label.setText(f"{len(products)} products")
 
             if products:
+                self.products_empty.hide_overlay()
                 self.product_results.selectRow(0)
                 exact_barcode_product = next(
                     (
@@ -787,10 +943,15 @@ class POSPage(QWidget):
                 )
                 if exact_barcode_product is not None:
                     self.add_product_from_data(exact_barcode_product)
-            elif show_feedback:
-                Notification.information(
-                    self, "Product Search", "No matching products found."
+            else:
+                self.products_empty.show_empty(
+                    title="No matching products",
+                    subtitle=f'Nothing matched "{query}". Try another name or barcode.',
                 )
+                if show_feedback:
+                    Notification.information(
+                        self, "Product Search", "No matching products found."
+                    )
 
         def on_error(err: APIError):
             if self._search_guard.is_current(generation):
@@ -922,6 +1083,35 @@ class POSPage(QWidget):
             on_error=on_error,
         )
 
+    def _on_cart_cell_double_clicked(self, row, col):
+        if col != 1 or row < 0 or row >= len(self.cart):
+            return
+        if self.sale_id is None or self.processing_product:
+            return
+
+        item = self.cart[row]
+        current_qty = float(item.get("quantity", 1))
+        product_name = item.get("product_name", "Item")
+
+        new_qty, ok = QInputDialog.getDouble(
+            self,
+            "Set Quantity",
+            f"Enter quantity for {product_name}:",
+            value=current_qty,
+            minValue=0.001,
+            maxValue=100000.0,
+            decimals=3,
+        )
+        if not ok or abs(new_qty - current_qty) < 0.0001:
+            return
+
+        qty_str = str(int(new_qty)) if float(new_qty).is_integer() else f"{new_qty:g}"
+        self._mutate_cart(
+            api_client.patch,
+            endpoints.pos_sale_item_detail(self.sale_id, item["id"]),
+            payload={"quantity": qty_str},
+        )
+
     def change_quantity(self, item_id, current_quantity, change):
         new_quantity = float(current_quantity) + change
         if new_quantity <= 0:
@@ -950,6 +1140,48 @@ class POSPage(QWidget):
             api_client.delete,
             endpoints.pos_sale_item_detail(self.sale_id, item_id),
         )
+
+    def void_current_sale(self):
+        if self.sale_id is None or not self.cart or self.processing_product:
+            return
+        if self.total_paid > 0.009:
+            Notification.warning(
+                self,
+                "Cannot Void",
+                "This sale already has recorded payments and cannot be cleared.",
+            )
+            return
+
+        answer = Notification.question(
+            self,
+            "Void Current Sale",
+            f"Remove all {len(self.cart)} item(s) from sale {self.sale_reference}?",
+            buttons=QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        item_ids = [item["id"] for item in self.cart]
+        self.processing_product = True
+        self.update_sale_controls()
+
+        remaining = {"count": len(item_ids)}
+
+        def _after_one():
+            remaining["count"] -= 1
+            if remaining["count"] <= 0:
+                self.processing_product = False
+                self.load_sale()
+                self.focus_search()
+
+        for item_id in item_ids:
+            api_client.delete(
+                endpoints.pos_sale_item_detail(self.sale_id, item_id),
+                timeout=10,
+                owner=self,
+                on_success=lambda _d: _after_one(),
+                on_error=lambda err: (handle_api_error(self, "POS Error", err), _after_one()),
+            )
 
     def _create_cart_actions_cell(self, item_id, product_name, quantity):
         action_widget = QWidget()
@@ -1023,10 +1255,12 @@ class POSPage(QWidget):
             quantity_text = (
                 str(int(quantity)) if quantity.is_integer() else str(quantity)
             )
+            qty_item = make_table_item(quantity_text, align=Qt.AlignmentFlag.AlignCenter)
+            qty_item.setToolTip("Double-click to set exact quantity")
 
             rows.append([
                 name_item,
-                make_table_item(quantity_text, align=Qt.AlignmentFlag.AlignCenter),
+                qty_item,
                 make_table_item(f"{unit_price:,.2f}", align=RIGHT_ALIGN),
                 make_table_item(f"{line_total:,.2f}", align=RIGHT_ALIGN),
                 make_table_item(""),
@@ -1043,10 +1277,16 @@ class POSPage(QWidget):
             )
             self.cart_table.setRowHeight(row, 54)
 
-        self.subtotal_label.setText(format_ksh(self.subtotal))
-        self.total_label.setText(format_ksh(self.total_amount))
-        self.paid_label.setText(format_ksh(self.total_paid))
-        self.balance_label.setText(format_ksh(self.balance))
+        self.cart_empty.set_visible_for_count(
+            len(self.cart),
+            title="Your cart is empty",
+            subtitle="Scan a barcode or click a product on the left to begin.",
+        )
+
+        self.subtotal_label.setText(format_currency(self.subtotal))
+        self.total_label.setText(format_currency(self.total_amount))
+        self.paid_label.setText(format_currency(self.total_paid))
+        self.balance_label.setText(format_currency(self.balance))
         self.cart_count_label.setText(f"{item_count:g} items")
 
         self.update_sale_controls()
@@ -1073,6 +1313,10 @@ class POSPage(QWidget):
         if dialog.exec() != QDialog.DialogCode.Accepted or not dialog.payment_payload:
             return
 
+        if dialog.payment_payload.get("method") == "CASH":
+            self._last_cash_tendered = dialog.cash_tendered
+            self._last_change_due = dialog.change_due
+
         sale_id = self.sale_id
         self.processing_checkout = True
         self.update_sale_controls()
@@ -1086,7 +1330,7 @@ class POSPage(QWidget):
                     Notification.success(
                         self,
                         f"Payment recorded successfully.\n\n"
-                        f"Remaining balance: {format_ksh(self.balance)}\n\n"
+                        f"Remaining balance: {format_currency(self.balance)}\n\n"
                         f"Click Complete Sale again to record the next payment.",
                         title="Payment Recorded",
                     )
@@ -1117,13 +1361,26 @@ class POSPage(QWidget):
 
         sale_id = self.sale_id
         completed_reference = self.sale_reference
+        completed_sale = dict(self.sale_data)
+        completed_sale.setdefault("items", list(self.cart))
+        completed_sale.setdefault("payments", list(self.payments))
+        completed_sale.setdefault("cashier_name", self.username)
+        tendered = self._last_cash_tendered
+        change_due = self._last_change_due
 
-        def on_success(_data):
+        def on_success(response_data):
+            if isinstance(response_data, dict):
+                completed_sale.update(response_data)
+                completed_sale.setdefault("items", list(self.cart))
+                completed_sale.setdefault("payments", list(self.payments))
+
             self.sale_id = None
             self.sale_reference = None
             self.cart = []
             self.payments = []
             self.sale_data = {}
+            self._last_cash_tendered = None
+            self._last_change_due = None
             self.subtotal = 0.0
             self.total_amount = 0.0
             self.total_paid = 0.0
@@ -1133,6 +1390,10 @@ class POSPage(QWidget):
             self.search_input.clear()
             self.product_results.setRowCount(0)
             self.results_count_label.setText("0 products")
+            self.products_empty.show_empty(
+                title="Scan a barcode or search products",
+                subtitle="Matching items will appear here for quick addition.",
+            )
             self.cart_table.setRowCount(0)
 
             self.set_sale_status("NO ACTIVE SALE", "idle")
@@ -1142,6 +1403,13 @@ class POSPage(QWidget):
                 self,
                 f"Sale {completed_reference} completed successfully.",
                 title="Sale Completed",
+            )
+
+            show_receipt(
+                completed_sale,
+                parent=self,
+                tendered=tendered,
+                change_due=change_due,
             )
 
             self.start_new_sale()
