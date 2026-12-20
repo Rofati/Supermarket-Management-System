@@ -1,4 +1,3 @@
-
 import math
 
 from PySide6.QtCore import Qt, Signal
@@ -7,9 +6,9 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
-    QHeaderView,
     QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -385,55 +384,52 @@ class InventoryPage(QWidget):
 
         return search_layout, search_input, search_button
 
-    
-def _configure_inventory_table(self, table):
-    """
-    Configure professional inventory table styling
-    and consistent header/body alignment.
-    """
+    def _configure_inventory_table(self, table):
+        """
+        Configure professional inventory table styling
+        and consistent header/body alignment.
+        """
+        header = table.horizontalHeader()
 
-    header = table.horizontalHeader()
+        header.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignVCenter
+            | Qt.AlignmentFlag.AlignLeft
+        )
 
-    header.setDefaultAlignment(
-        Qt.AlignmentFlag.AlignVCenter
-        | Qt.AlignmentFlag.AlignLeft
-    )
+        header.setSectionResizeMode(
+            QHeaderView.ResizeMode.Stretch
+        )
 
-    header.setSectionResizeMode(
-        QHeaderView.ResizeMode.Stretch
-    )
+        header.setStretchLastSection(True)
+        header.setMinimumSectionSize(72)
 
-    header.setStretchLastSection(True)
-    header.setMinimumSectionSize(72)
+        # Professional RA Supermarket table header
+        header.setStyleSheet("""
+            QHeaderView::section {
+                background-color: #14243D;
+                color: #FFFFFF;
+                padding: 11px 8px;
+                border: none;
+                border-right: 1px solid #263B59;
+                border-bottom: 2px solid #2563EB;
+                font-size: 12px;
+                font-weight: 600;
+            }
 
-    # Professional RA Supermarket table header
-    header.setStyleSheet("""
-        QHeaderView::section {
-            background-color: #14243D;
-            color: #FFFFFF;
-            padding: 11px 8px;
-            border: none;
-            border-right: 1px solid #263B59;
-            border-bottom: 2px solid #2563EB;
-            font-size: 12px;
-            font-weight: 600;
-        }
+            QHeaderView::section:hover {
+                background-color: #1E3A5F;
+            }
+        """)
 
-        QHeaderView::section:hover {
-            background-color: #1E3A5F;
-        }
-    """)
+        table.setWordWrap(False)
 
-    table.setWordWrap(False)
+        table.setHorizontalScrollMode(
+            table.ScrollMode.ScrollPerPixel
+        )
 
-    table.setHorizontalScrollMode(
-        table.ScrollMode.ScrollPerPixel
-    )
-
-    table.setTextElideMode(
-        Qt.TextElideMode.ElideRight
-    )
-
+        table.setTextElideMode(
+            Qt.TextElideMode.ElideRight
+        )
 
     def create_stock_tab(self):
         widget = QWidget()
