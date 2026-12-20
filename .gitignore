@@ -9,12 +9,14 @@ __pycache__/
 .installed.cfg
 pip-log.txt
 pip-delete-this-directory.txt
+
 # Virtual Environments (root, backend & desktop)
 .venv/
 venv/
 env/
 ENV/
 .virtualenv/
+
 # Secrets & Environment Variables
 .env
 .env.*
@@ -23,19 +25,23 @@ ENV/
 *.key
 *.crt
 *.p12
+
 # Django Backend
 *.log
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
 backend/staticfiles/
-backend/media/
 staticfiles/
-media/
+/media/
+backend/media/*
+!backend/media/products/
+
 # Database dumps & backups
 *.sql
 *.dump
 *.bak
+
 # PySide6 Desktop & Packaging (PyInstaller / Nuitka)
 build/
 dist/
@@ -49,6 +55,7 @@ dist/
 *.dmg
 *.autosave
 *.ui~
+
 # Testing, Coverage & Linters
 .pytest_cache/
 .coverage
@@ -60,6 +67,7 @@ htmlcov/
 .ruff_cache/
 .flake8
 coverage.xml
+
 # IDEs & Editors
 .vscode/
 .idea/
@@ -68,6 +76,7 @@ coverage.xml
 *.swp
 *.swo
 *~
+
 # Operating System Files (Windows / macOS / Linux)
 Thumbs.db
 Thumbs.db:encryptable
