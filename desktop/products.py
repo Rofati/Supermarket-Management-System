@@ -1,4 +1,6 @@
-from PySide6.QtCore import QSize, Qt
+import math
+
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -20,10 +22,12 @@ import endpoints
 from api_client import APIError, api_client
 from async_helpers import BusyLock, RequestGuard, handle_api_error
 from categories import CategoriesDialog
-from formatters import active_status, extract_results, format_ksh
+from formatters import active_status, extract_results, format_currency, format_qty
 from notifications import Notification
+from settings_store import settings_store
 from ui_widgets import (
     DebouncedSearchBar,
+    EmptyStateOverlay,
     FormDialog,
     create_table,
     get_selected_row_data,
@@ -35,6 +39,129 @@ from ui_widgets import (
 
 
 UNITS = ["pcs", "kg", "g", "litre", "ml", "pack", "box", "bottle"]
+DEFAULT_PAGE_SIZE = 25
+
+
+class _TablePaginationBar(QFrame):
+    """Lightweight DRF-compatible pagination footer for product tables."""
+
+    page_changed = Signal(int)
+
+    def __init__(self, page_size=DEFAULT_PAGE_SIZE, parent=None):
+        super().__init__(parent)
+        self.page_size = page_size
+        self.current_page = 1
+        self.total_pages = 1
+        self.total_count = 0
+
+        self.setObjectName("paginationBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("""
+            QFrame#paginationBar {
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 8px;
+            }
+            QLabel#paginationInfo {
+                background-color: transparent;
+                border: none;
+                color: #64748B;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton#paginationButton {
+                background-color: #F8FAFC;
+                color: #172033;
+                border: 1px solid #CBD5E1;
+                border-radius: 6px;
+                padding: 5px 12px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton#paginationButton:hover:enabled {
+                background-color: #EFF6FF;
+                color: #2563EB;
+                border-color: #93C5FD;
+            }
+            QPushButton#paginationButton:disabled {
+                background-color: #F8FAFC;
+                color: #94A3B8;
+                border-color: #E2E8F0;
+            }
+        """)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+
+        self.info_label = QLabel("Showing 0 items")
+        self.info_label.setObjectName("paginationInfo")
+
+        self.prev_button = QPushButton("Previous")
+        self.prev_button.setObjectName("paginationButton")
+        self.prev_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_button.clicked.connect(self._go_prev)
+
+        self.page_label = QLabel("Page 1 of 1")
+        self.page_label.setObjectName("paginationInfo")
+
+        self.next_button = QPushButton("Next")
+        self.next_button.setObjectName("paginationButton")
+        self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_button.clicked.connect(self._go_next)
+
+        layout.addWidget(self.info_label)
+        layout.addStretch()
+        layout.addWidget(self.prev_button)
+        layout.addWidget(self.page_label)
+        layout.addWidget(self.next_button)
+
+        self.setVisible(False)
+
+    def update_from_response(self, data, current_page, item_count):
+        self.current_page = max(1, int(current_page))
+
+        if isinstance(data, dict) and "count" in data:
+            total = int(data.get("count") or 0)
+            has_next = bool(data.get("next"))
+            has_prev = bool(data.get("previous"))
+            effective_size = self.page_size
+            if has_next and item_count > 0:
+                effective_size = item_count
+            total_pages = max(1, math.ceil(total / effective_size)) if total > 0 else 1
+        else:
+            total = item_count
+            has_next = False
+            has_prev = False
+            effective_size = max(item_count, 1)
+            total_pages = 1
+
+        self.total_count = total
+        self.total_pages = total_pages
+
+        if total == 0:
+            self.info_label.setText("Showing 0 items")
+            self.page_label.setText("Page 1 of 1")
+            self.prev_button.setEnabled(False)
+            self.next_button.setEnabled(False)
+            self.setVisible(False)
+            return
+
+        start = (self.current_page - 1) * effective_size + 1
+        end = min(start + item_count - 1, total)
+        self.info_label.setText(f"Showing {start}–{end} of {total}")
+        self.page_label.setText(f"Page {self.current_page} of {total_pages}")
+        self.prev_button.setEnabled(has_prev and self.current_page > 1)
+        self.next_button.setEnabled(has_next and self.current_page < total_pages)
+        self.setVisible(True)
+
+    def _go_prev(self):
+        if self.current_page > 1:
+            self.page_changed.emit(self.current_page - 1)
+
+    def _go_next(self):
+        if self.current_page < self.total_pages:
+            self.page_changed.emit(self.current_page + 1)
 
 
 class ProductForm(FormDialog):
@@ -74,6 +201,14 @@ class ProductForm(FormDialog):
             error_title="Suppliers",
         )
 
+    def _currency_prefix(self):
+        symbol = (
+            getattr(settings_store, "currency_symbol", None)
+            or getattr(settings_store, "currency", None)
+            or "KSh"
+        )
+        return f"{symbol.strip()} "
+
     def _create_spinbox(self, decimals, prefix="", value=0.0):
         spinbox = QDoubleSpinBox()
         spinbox.setMaximum(999999999)
@@ -85,18 +220,22 @@ class ProductForm(FormDialog):
         return spinbox
 
     def build_fields(self):
+        currency_prefix = self._currency_prefix()
+
         self.name_input = QLineEdit()
         self.name_input.setPlaceholderText("Enter product name")
 
         self.barcode_input = QLineEdit()
-        self.barcode_input.setPlaceholderText("Enter barcode")
+        self.barcode_input.setPlaceholderText("Scan or enter barcode")
+        # Prevent USB barcode scanner Enter from submitting the dialog prematurely
+        self.barcode_input.returnPressed.connect(self._on_barcode_return)
 
         self.category_input = QComboBox()
         self.supplier_input = QComboBox()
         self.supplier_input.addItem("No Supplier", None)
 
-        self.purchase_price = self._create_spinbox(2, prefix="KSh ")
-        self.selling_price = self._create_spinbox(2, prefix="KSh ")
+        self.purchase_price = self._create_spinbox(2, prefix=currency_prefix)
+        self.selling_price = self._create_spinbox(2, prefix=currency_prefix)
         self.stock_input = self._create_spinbox(3)
         self.reorder_input = self._create_spinbox(3, value=5.0)
 
@@ -133,6 +272,17 @@ class ProductForm(FormDialog):
         self.add_field("Unit:", self.unit_input)
         self.add_field("Product Image:", image_widget)
         self.add_field("", self.active_input)
+
+        # Ensure Enter inside barcode field does not fire the default button
+        for btn in self.findChildren(QPushButton):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
+
+    def _on_barcode_return(self):
+        if not self.name_input.text().strip():
+            self.name_input.setFocus()
+        else:
+            self.category_input.setFocus()
 
     def load_product(self):
         product = self.product
@@ -257,6 +407,7 @@ class ProductsPage(QWidget):
         self.token = token
         self.username = username
         self.products = []
+        self._current_page = 1
         self._load_guard = RequestGuard()
 
         self.setObjectName("pageRoot")
@@ -283,6 +434,19 @@ class ProductsPage(QWidget):
 
         toolbar_card = QFrame()
         toolbar_card.setObjectName("toolbarCard")
+        toolbar_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        toolbar_card.setStyleSheet(
+            "QFrame#toolbarCard {"
+            "  background-color: #FFFFFF;"
+            "  border: 1px solid #CBD5E1;"
+            "  border-radius: 10px;"
+            "}"
+            "QFrame#toolbarCard QLabel {"
+            "  background-color: transparent;"
+            "  border: none;"
+            "}"
+        )
+
         toolbar = QHBoxLayout(toolbar_card)
         toolbar.setContentsMargins(14, 12, 14, 12)
         toolbar.setSpacing(8)
@@ -292,7 +456,7 @@ class ProductsPage(QWidget):
             delay_ms=300,
         )
         self.search_input.setMinimumHeight(40)
-        self.search_input.search_triggered.connect(self.load_products)
+        self.search_input.search_triggered.connect(self._on_search_changed)
 
         self.refresh_button = self._create_toolbar_button("Refresh", self.load_products)
         self.add_button = self._create_toolbar_button(
@@ -316,6 +480,19 @@ class ProductsPage(QWidget):
 
         table_card = QFrame()
         table_card.setObjectName("tableCard")
+        table_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        table_card.setStyleSheet(
+            "QFrame#tableCard {"
+            "  background-color: #FFFFFF;"
+            "  border: 1px solid #CBD5E1;"
+            "  border-radius: 10px;"
+            "}"
+            "QFrame#tableCard QLabel {"
+            "  background-color: transparent;"
+            "  border: none;"
+            "}"
+        )
+
         table_layout = QVBoxLayout(table_card)
         table_layout.setContentsMargins(10, 10, 10, 10)
 
@@ -332,18 +509,43 @@ class ProductsPage(QWidget):
         self.table = create_table(headers, resize_modes=resize_modes, row_height=62)
         self.table.setIconSize(QSize(48, 48))
         self.table.setColumnWidth(0, 68)
+        self.table.cellDoubleClicked.connect(lambda _r, _c: self.edit_product())
+
+        self.empty_state = EmptyStateOverlay(
+            self.table,
+            title="No products yet",
+            subtitle="Click '+ Add Product' to register your first supermarket item.",
+        )
+        self.empty_state.show_empty()
 
         table_layout.addWidget(self.table)
         main_layout.addWidget(table_card, 1)
+
+        self.pagination = _TablePaginationBar(page_size=DEFAULT_PAGE_SIZE)
+        self.pagination.page_changed.connect(self._on_page_changed)
+        main_layout.addWidget(self.pagination)
 
         self.status_label = QLabel("Ready")
         self.status_label.setObjectName("statusLabel")
         main_layout.addWidget(self.status_label)
 
+    def _on_search_changed(self, _query=None):
+        self._current_page = 1
+        self.load_products()
+
+    def _on_page_changed(self, page):
+        self._current_page = page
+        self.load_products()
+
+    def refresh_data(self):
+        self.load_products()
+
     def load_products(self, _query=None):
         generation = self._load_guard.next()
         search = self.search_input.text().strip()
-        params = {"q": search} if search else None
+        params = {"page": self._current_page}
+        if search:
+            params["q"] = search
 
         self.refresh_button.setEnabled(False)
         self.refresh_button.setText("Loading...")
@@ -362,8 +564,15 @@ class ProductsPage(QWidget):
     def _on_products_loaded(self, generation, result):
         if not self._load_guard.is_current(generation):
             return
-        self.products = extract_results(result)
-        self.populate_table(generation)
+
+        items = extract_results(result)
+        if not items and self._current_page > 1:
+            self._current_page -= 1
+            self.load_products()
+            return
+
+        self.products = items
+        self.populate_table(generation, result)
 
     def _on_products_error(self, generation, err: APIError):
         if not self._load_guard.is_current(generation) or err.kind == "auth":
@@ -375,7 +584,7 @@ class ProductsPage(QWidget):
             self.refresh_button.setEnabled(True)
             self.refresh_button.setText("Refresh")
 
-    def populate_table(self, generation):
+    def populate_table(self, generation, raw_response=None):
         self.table.clearContents()
         rows = []
 
@@ -390,15 +599,15 @@ class ProductsPage(QWidget):
                 product.get("category_name", ""),
                 product.get("supplier_name") or "-",
                 make_table_item(
-                    format_ksh(product.get("purchase_price")),
+                    format_currency(product.get("purchase_price")),
                     align=Qt.AlignmentFlag.AlignCenter,
                 ),
                 make_table_item(
-                    format_ksh(product.get("selling_price")),
+                    format_currency(product.get("selling_price")),
                     align=Qt.AlignmentFlag.AlignCenter,
                 ),
                 make_table_item(
-                    product.get("current_stock", 0),
+                    format_qty(product.get("current_stock", 0)),
                     align=Qt.AlignmentFlag.AlignCenter,
                     color=stock_color,
                 ),
@@ -420,7 +629,28 @@ class ProductsPage(QWidget):
                     is_valid_fn=lambda g=generation: self._load_guard.is_current(g),
                 )
 
-        self.status_label.setText(f"{len(self.products)} product(s) displayed")
+        search = self.search_input.text().strip()
+        self.empty_state.set_visible_for_count(
+            len(self.products),
+            title="No matching products" if search else "No products yet",
+            subtitle=(
+                f'Nothing matched "{search}". Try another product name or barcode.'
+                if search
+                else "Click '+ Add Product' to register your first supermarket item."
+            ),
+        )
+
+        self.pagination.update_from_response(
+            raw_response, self._current_page, len(self.products)
+        )
+
+        if isinstance(raw_response, dict) and "count" in raw_response:
+            total = int(raw_response.get("count") or 0)
+            self.status_label.setText(
+                f"{len(self.products)} of {total} product(s) displayed"
+            )
+        else:
+            self.status_label.setText(f"{len(self.products)} product(s) displayed")
 
     def selected_product(self):
         product = get_selected_row_data(self.table)
@@ -431,6 +661,7 @@ class ProductsPage(QWidget):
 
     def add_product(self):
         if ProductForm(token=self.token, parent=self).exec():
+            self._current_page = 1
             self.load_products()
 
     def edit_product(self):

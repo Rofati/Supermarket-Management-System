@@ -2,6 +2,7 @@ import ctypes
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
 
@@ -10,7 +11,7 @@ from api_client import api_client
 from dashboard import DashboardWindow
 from login import LoginWindow
 from notifications import Notification
-from settings_store import APP_NAME, ORG_NAME
+from settings_store import APP_NAME, ORG_NAME, settings_store
 from theme import APP_STYLESHEET, resource_path
 
 
@@ -44,12 +45,36 @@ class AppWindow(QMainWindow):
 
         api_client.unauthorized.connect(self.handle_session_expired)
 
+    def _dashboard_window_title(self):
+        store_name = (getattr(settings_store, "store_name", "") or "").strip()
+        if store_name:
+            return f"{store_name} Management System"
+        return DASHBOARD_TITLE
+
+    def refresh_window_title(self):
+        if self.dashboard_page is not None:
+            self.setWindowTitle(self._dashboard_window_title())
+
     def _clear_dashboard(self):
         if self.dashboard_page is None:
             return
-        self.stack.removeWidget(self.dashboard_page)
-        self.dashboard_page.deleteLater()
+
+        dashboard = self.dashboard_page
         self.dashboard_page = None
+
+        try:
+            dashboard.logout_requested.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+
+        cancel_owner = getattr(api_client, "cancel_owner", None) or getattr(
+            api_client, "cancel_requests_for", None
+        )
+        if callable(cancel_owner):
+            cancel_owner(dashboard)
+
+        self.stack.removeWidget(dashboard)
+        dashboard.deleteLater()
 
     def open_dashboard(self, user_data):
         self._handling_unauthorized = False
@@ -57,11 +82,13 @@ class AppWindow(QMainWindow):
         self._clear_dashboard()
 
         self.dashboard_page = DashboardWindow(user_data)
-        self.dashboard_page.logout_requested.connect(self.handle_logout)
+        self.dashboard_page.logout_requested.connect(
+            lambda: self.handle_logout(notify_server=True)
+        )
 
         self.stack.addWidget(self.dashboard_page)
         self.stack.setCurrentWidget(self.dashboard_page)
-        self.setWindowTitle(DASHBOARD_TITLE)
+        self.refresh_window_title()
 
     def handle_session_expired(self):
         if self.dashboard_page is None or self._handling_unauthorized:
@@ -82,6 +109,8 @@ class AppWindow(QMainWindow):
                 auth=True,
                 timeout=4,
                 track_connection=False,
+                on_success=lambda _data: None,
+                on_error=lambda _err: None,
             )
 
         api_client.clear_session()
@@ -89,6 +118,15 @@ class AppWindow(QMainWindow):
         self.setWindowTitle(LOGIN_TITLE)
         self._clear_dashboard()
         self.login_page.reset_form()
+
+    def closeEvent(self, event):
+        self._clear_dashboard()
+        shutdown = getattr(api_client, "shutdown", None) or getattr(
+            api_client, "cancel_all", None
+        )
+        if callable(shutdown):
+            shutdown()
+        super().closeEvent(event)
 
 
 def _configure_windows_app_id():
@@ -109,6 +147,9 @@ def _load_app_icon():
 
 def main():
     _configure_windows_app_id()
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)

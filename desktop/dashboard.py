@@ -1,3 +1,4 @@
+from datetime import date, datetime, timedelta
 import importlib
 
 from PySide6.QtCore import QByteArray, QSize, Qt, Signal
@@ -23,7 +24,6 @@ from async_helpers import RequestGuard
 from formatters import (
     extract_results,
     format_currency,
-    format_short_date,
     format_timestamp,
     sale_status,
 )
@@ -53,6 +53,46 @@ SVG_TEMPLATE = (
 )
 
 RIGHT_ALIGN = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+EXCLUDED_SALE_STATUSES = {"VOID", "VOIDED", "CANCELLED", "CANCELED", "REFUNDED"}
+
+
+def _load_sales_chart_class():
+    for module_name in ("charts", "chart"):
+        try:
+            mod = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        for class_name in ("SalesTrendChart", "BarChartWidget"):
+            cls = getattr(mod, class_name, None)
+            if cls is not None:
+                return cls
+    return None
+
+
+def _parse_local_date(raw_value):
+    if not raw_value:
+        return None
+    if isinstance(raw_value, datetime):
+        dt = raw_value
+        return dt.astimezone().date() if dt.tzinfo else dt.date()
+    if isinstance(raw_value, date):
+        return raw_value
+
+    text = str(raw_value).strip()
+    if not text:
+        return None
+
+    try:
+        iso_text = text[:-1] + "+00:00" if text.endswith("Z") else text
+        dt = datetime.fromisoformat(iso_text)
+        return dt.astimezone().date() if dt.tzinfo else dt.date()
+    except ValueError:
+        pass
+
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        return None
 
 
 class DashboardWindow(QWidget):
@@ -203,6 +243,7 @@ class DashboardWindow(QWidget):
         self._current_page_name = "Overview"
         self._stats_guard = RequestGuard()
         self._sales_guard = RequestGuard()
+        self._server_today_sales_received = False
         self.sales_chart = None
         self.allowed_pages = self._resolve_allowed_pages()
 
@@ -274,13 +315,13 @@ class DashboardWindow(QWidget):
         brand_text_layout.setContentsMargins(0, 0, 0, 0)
         brand_text_layout.setSpacing(2)
 
-        brand = QLabel(settings_store.store_name.upper())
-        brand.setObjectName("brand")
+        self.brand_label = QLabel(settings_store.store_name.upper())
+        self.brand_label.setObjectName("brand")
 
         subtitle = QLabel("MANAGEMENT SYSTEM")
         subtitle.setObjectName("brandSubtitle")
 
-        brand_text_layout.addWidget(brand)
+        brand_text_layout.addWidget(self.brand_label)
         brand_text_layout.addWidget(subtitle)
         brand_header.addLayout(brand_text_layout, 1)
         return brand_header
@@ -405,6 +446,9 @@ class DashboardWindow(QWidget):
 
         return card, card_layout
 
+    def _open_low_stock_inventory(self):
+        self.navigate("Inventory", low_stock_only=True)
+
     def create_overview_page(self):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -428,13 +472,21 @@ class DashboardWindow(QWidget):
         for index, (key, title, value, description, target, accent) in enumerate(self.OVERVIEW_CARDS):
             default_val = format_currency(0) if key in ("total_sales", "stock_valuation") else value
             can_nav = target in self.allowed_pages
+
+            if can_nav and key == "low_stock":
+                click_handler = self._open_low_stock_inventory
+            elif can_nav:
+                click_handler = lambda t=target: self.navigate(t)
+            else:
+                click_handler = None
+
             card, value_label = create_stat_card(
                 title=title,
                 value=default_val,
                 accent_color=accent,
                 subtitle=description,
                 clickable=can_nav,
-                on_click=(lambda t=target: self.navigate(t)) if can_nav else None,
+                on_click=click_handler,
             )
             card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
             card_name = card.objectName() or "statCard"
@@ -459,13 +511,19 @@ class DashboardWindow(QWidget):
 
         layout.addLayout(cards_layout)
 
-        sales_card, sales_layout = self._create_overview_card("Sales Overview")
-        try:
-            from charts import BarChartWidget
-            self.sales_chart = BarChartWidget(parent=sales_card)
-            self.sales_chart.setMinimumHeight(210)
+        sales_card, sales_layout = self._create_overview_card(
+            "Sales Overview (Last 7 Days)"
+        )
+        chart_cls = _load_sales_chart_class()
+        if chart_cls is not None:
+            self.sales_chart = chart_cls(parent=sales_card)
+            self.sales_chart.setMinimumHeight(220)
+            if hasattr(self.sales_chart, "bar_clicked") and "Payments" in self.allowed_pages:
+                self.sales_chart.bar_clicked.connect(
+                    lambda _label, _val: self.navigate("Payments")
+                )
             sales_layout.addWidget(self.sales_chart)
-        except ImportError:
+        else:
             placeholder = QLabel("Sales performance and trends will appear here.")
             placeholder.setObjectName("muted")
             sales_layout.addWidget(placeholder)
@@ -522,6 +580,8 @@ class DashboardWindow(QWidget):
         return scroll
 
     def load_overview_stats(self):
+        self._server_today_sales_received = False
+
         stats_gen = self._stats_guard.next()
         api_client.get(
             endpoints.PRODUCTS_SUMMARY,
@@ -532,7 +592,7 @@ class DashboardWindow(QWidget):
         sales_gen = self._sales_guard.next()
         api_client.get(
             endpoints.POS_SALES,
-            params={"page_size": 10},
+            params={"page_size": 100},
             owner=self,
             on_success=lambda data: self._apply_recent_sales(sales_gen, data),
             on_error=lambda _err: self._apply_recent_sales(sales_gen, []),
@@ -548,6 +608,7 @@ class DashboardWindow(QWidget):
             "stock_valuation": format_currency(data.get("stock_valuation", 0)),
         }
         if "today_sales" in data or "total_sales" in data:
+            self._server_today_sales_received = True
             val = data.get("today_sales", data.get("total_sales", 0))
             updates["total_sales"] = format_currency(val)
 
@@ -561,51 +622,65 @@ class DashboardWindow(QWidget):
             return
 
         sales = extract_results(data)
+        today = date.today()
+        last_7_days = [today - timedelta(days=offset) for offset in range(6, -1, -1)]
+        daily_totals = {d: 0.0 for d in last_7_days}
+
         rows = []
         statuses = []
-        daily_totals = {}
         today_total = 0.0
 
-        for sale in sales:
+        for idx, sale in enumerate(sales):
             ref = sale.get("reference") or sale.get("receipt_number") or f"SALE-{sale.get('id', '')}"
             cashier = sale.get("cashier_name") or sale.get("cashier") or "-"
             total_val = float(sale.get("total_amount") or sale.get("total") or 0)
-            status_text, status_color = sale_status(sale.get("status", "COMPLETED"))
+            raw_status = str(sale.get("status", "COMPLETED"))
+            status_text, status_color = sale_status(raw_status)
             created = sale.get("completed_at") or sale.get("created_at") or ""
 
-            rows.append([
-                make_table_item(ref, bold=True),
-                make_table_item(str(cashier)),
-                make_table_item(format_currency(total_val), align=RIGHT_ALIGN),
-                make_table_item(""),
-                make_table_item(format_timestamp(created)),
-            ])
-            statuses.append((status_text, status_color))
+            if idx < 10:
+                rows.append([
+                    make_table_item(ref, bold=True),
+                    make_table_item(str(cashier)),
+                    make_table_item(format_currency(total_val), align=RIGHT_ALIGN),
+                    make_table_item(""),
+                    make_table_item(format_timestamp(created)),
+                ])
+                statuses.append((status_text, status_color))
 
-            day_label = format_short_date(created) if created else "-"
-            if day_label != "-":
-                daily_totals[day_label] = daily_totals.get(day_label, 0.0) + total_val
-            today_total += total_val
+            if raw_status.upper() not in EXCLUDED_SALE_STATUSES:
+                sale_day = _parse_local_date(created)
+                if sale_day in daily_totals:
+                    daily_totals[sale_day] += total_val
+                if sale_day == today:
+                    today_total += total_val
 
-        set_table_rows(self.activity_table, rows, row_data=sales)
+        set_table_rows(self.activity_table, rows, row_data=sales[:10])
         for row_idx, (s_text, s_color) in enumerate(statuses):
             self.activity_table.setCellWidget(
                 row_idx, 3, make_status_cell(s_text, color=s_color)
             )
 
         self.activity_empty.set_visible_for_count(
-            len(sales),
+            len(rows),
             title="No recent sales yet",
             subtitle="Completed POS transactions will appear here automatically.",
         )
 
         sales_label = self.stat_labels.get("total_sales")
-        if sales_label is not None and sales:
+        if sales_label is not None and not self._server_today_sales_received:
             sales_label.setText(format_currency(today_total))
 
         if self.sales_chart is not None and hasattr(self.sales_chart, "set_data"):
-            chart_items = list(daily_totals.items())[-7:]
-            self.sales_chart.set_data(chart_items)
+            chart_points = [
+                (
+                    day.strftime("%a"),
+                    daily_totals[day],
+                    day.strftime("%a, %d %b %Y"),
+                )
+                for day in last_7_days
+            ]
+            self.sales_chart.set_data(chart_points)
 
     def create_placeholder_page(self, page_name):
         page = QWidget()
@@ -681,7 +756,25 @@ class DashboardWindow(QWidget):
         if page is not None:
             self.refresh_page(self._current_page_name, page, newly_created=False)
 
-    def navigate(self, page_name):
+    def _apply_page_navigation_options(self, page_name, page, options):
+        if not options:
+            return False
+
+        if page_name == "Inventory" and "low_stock_only" in options:
+            low_stock_only = bool(options["low_stock_only"])
+            for method_name in ("set_low_stock_filter", "show_low_stock_only"):
+                method = getattr(page, method_name, None)
+                if callable(method):
+                    if method_name == "show_low_stock_only":
+                        if low_stock_only:
+                            method()
+                            return True
+                    else:
+                        method(low_stock_only)
+                        return True
+        return False
+
+    def navigate(self, page_name, **options):
         if page_name not in self.allowed_pages:
             return
 
@@ -699,7 +792,11 @@ class DashboardWindow(QWidget):
             button.style().polish(button)
             button.update()
 
-        self.refresh_page(page_name, page, newly_created)
+        handled_refresh = self._apply_page_navigation_options(
+            page_name, page, options
+        )
+        if not handled_refresh:
+            self.refresh_page(page_name, page, newly_created)
 
     def logout(self):
         reply = Notification.question(

@@ -1,4 +1,6 @@
-from PySide6.QtCore import Qt
+import math
+
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
@@ -21,11 +23,138 @@ from formatters import extract_results
 from notifications import Notification
 from ui_widgets import (
     DebouncedSearchBar,
+    EmptyStateOverlay,
     FormDialog,
     create_table,
+    get_selected_row_data,
     make_table_item,
     set_table_rows,
 )
+
+
+DEFAULT_PAGE_SIZE = 25
+
+
+class _TablePaginationBar(QFrame):
+    """Lightweight DRF-compatible pagination footer for supplier tables."""
+
+    page_changed = Signal(int)
+
+    def __init__(self, page_size=DEFAULT_PAGE_SIZE, parent=None):
+        super().__init__(parent)
+        self.page_size = page_size
+        self.current_page = 1
+        self.total_pages = 1
+        self.total_count = 0
+
+        self.setObjectName("paginationBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet("""
+            QFrame#paginationBar {
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 8px;
+            }
+            QLabel#paginationInfo {
+                background-color: transparent;
+                border: none;
+                color: #64748B;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton#paginationButton {
+                background-color: #F8FAFC;
+                color: #172033;
+                border: 1px solid #CBD5E1;
+                border-radius: 6px;
+                padding: 5px 12px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton#paginationButton:hover:enabled {
+                background-color: #EFF6FF;
+                color: #2563EB;
+                border-color: #93C5FD;
+            }
+            QPushButton#paginationButton:disabled {
+                background-color: #F8FAFC;
+                color: #94A3B8;
+                border-color: #E2E8F0;
+            }
+        """)
+
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(12, 6, 12, 6)
+        layout.setSpacing(8)
+
+        self.info_label = QLabel("Showing 0 items")
+        self.info_label.setObjectName("paginationInfo")
+
+        self.prev_button = QPushButton("Previous")
+        self.prev_button.setObjectName("paginationButton")
+        self.prev_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_button.clicked.connect(self._go_prev)
+
+        self.page_label = QLabel("Page 1 of 1")
+        self.page_label.setObjectName("paginationInfo")
+
+        self.next_button = QPushButton("Next")
+        self.next_button.setObjectName("paginationButton")
+        self.next_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_button.clicked.connect(self._go_next)
+
+        layout.addWidget(self.info_label)
+        layout.addStretch()
+        layout.addWidget(self.prev_button)
+        layout.addWidget(self.page_label)
+        layout.addWidget(self.next_button)
+
+        self.setVisible(False)
+
+    def update_from_response(self, data, current_page, item_count):
+        self.current_page = max(1, int(current_page))
+
+        if isinstance(data, dict) and "count" in data:
+            total = int(data.get("count") or 0)
+            has_next = bool(data.get("next"))
+            has_prev = bool(data.get("previous"))
+            effective_size = self.page_size
+            if has_next and item_count > 0:
+                effective_size = item_count
+            total_pages = max(1, math.ceil(total / effective_size)) if total > 0 else 1
+        else:
+            total = item_count
+            has_next = False
+            has_prev = False
+            effective_size = max(item_count, 1)
+            total_pages = 1
+
+        self.total_count = total
+        self.total_pages = total_pages
+
+        if total == 0:
+            self.info_label.setText("Showing 0 items")
+            self.page_label.setText("Page 1 of 1")
+            self.prev_button.setEnabled(False)
+            self.next_button.setEnabled(False)
+            self.setVisible(False)
+            return
+
+        start = (self.current_page - 1) * effective_size + 1
+        end = min(start + item_count - 1, total)
+        self.info_label.setText(f"Showing {start}–{end} of {total}")
+        self.page_label.setText(f"Page {self.current_page} of {total_pages}")
+        self.prev_button.setEnabled(has_prev and self.current_page > 1)
+        self.next_button.setEnabled(has_next and self.current_page < total_pages)
+        self.setVisible(True)
+
+    def _go_prev(self):
+        if self.current_page > 1:
+            self.page_changed.emit(self.current_page - 1)
+
+    def _go_next(self):
+        if self.current_page < self.total_pages:
+            self.page_changed.emit(self.current_page + 1)
 
 
 class SupplierForm(FormDialog):
@@ -145,6 +274,8 @@ class SuppliersPage(QWidget):
         self.token = token
         self.username = username
         self.suppliers = []
+        self._current_page = 1
+        self._raw_response = None
         self._load_guard = RequestGuard()
         self._delete_lock = BusyLock()
 
@@ -152,7 +283,16 @@ class SuppliersPage(QWidget):
         self.setMinimumSize(820, 520)
 
         self.setStyleSheet("""
-            QLabel#countBadge {
+            QFrame#card, QFrame#toolbarCard, QFrame#tableCard {
+                background-color: #FFFFFF;
+                border: 1px solid #CBD5E1;
+                border-radius: 10px;
+            }
+            QFrame#card QLabel, QFrame#toolbarCard QLabel, QFrame#tableCard QLabel {
+                background-color: transparent;
+                border: none;
+            }
+            QFrame#card QLabel#countBadge {
                 background-color: #EFF6FF;
                 color: #1D4ED8;
                 padding: 5px 11px;
@@ -192,6 +332,7 @@ class SuppliersPage(QWidget):
 
         header_card = QFrame()
         header_card.setObjectName("card")
+        header_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         header_layout = QHBoxLayout(header_card)
         header_layout.setContentsMargins(16, 10, 16, 10)
@@ -227,6 +368,7 @@ class SuppliersPage(QWidget):
 
         toolbar_card = QFrame()
         toolbar_card.setObjectName("toolbarCard")
+        toolbar_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         toolbar = QHBoxLayout(toolbar_card)
         toolbar.setContentsMargins(14, 12, 14, 12)
@@ -234,10 +376,10 @@ class SuppliersPage(QWidget):
 
         self.txt_search = DebouncedSearchBar(
             placeholder="Search suppliers by name, contact person, phone, email or address...",
-            delay_ms=150,
+            delay_ms=300,
         )
         self.txt_search.setMinimumHeight(40)
-        self.txt_search.search_triggered.connect(self.filter_suppliers)
+        self.txt_search.search_triggered.connect(self._on_search_changed)
 
         self.btn_refresh = QPushButton("Refresh")
         self.btn_refresh.setMinimumHeight(40)
@@ -252,6 +394,7 @@ class SuppliersPage(QWidget):
 
         table_card = QFrame()
         table_card.setObjectName("tableCard")
+        table_card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
         table_layout = QVBoxLayout(table_card)
         table_layout.setContentsMargins(12, 12, 12, 12)
@@ -281,6 +424,14 @@ class SuppliersPage(QWidget):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
         )
+        self.table.cellDoubleClicked.connect(self._on_row_double_clicked)
+
+        self.empty_state = EmptyStateOverlay(
+            self.table,
+            title="No suppliers yet",
+            subtitle="Click '+ Add Supplier' to register your first vendor.",
+        )
+        self.empty_state.show_empty()
 
         table_layout.addWidget(self.table, 1)
 
@@ -292,6 +443,10 @@ class SuppliersPage(QWidget):
 
         table_layout.addLayout(footer_layout)
         main_layout.addWidget(table_card, 1)
+
+        self.pagination = _TablePaginationBar(page_size=DEFAULT_PAGE_SIZE)
+        self.pagination.page_changed.connect(self._on_page_changed)
+        main_layout.addWidget(self.pagination)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -305,13 +460,37 @@ class SuppliersPage(QWidget):
                     self.table.setColumnWidth(2, 145)
                     self.table.setColumnWidth(5, 156)
 
+    def _on_search_changed(self, _text=None):
+        self._current_page = 1
+        self.load_suppliers()
+
+    def _on_page_changed(self, page):
+        self._current_page = page
+        self.load_suppliers()
+
+    def _on_row_double_clicked(self, _row, column):
+        if column == 5:
+            return
+        supplier = get_selected_row_data(self.table)
+        if supplier:
+            self.edit_supplier(supplier)
+
+    def refresh_data(self):
+        self.load_suppliers()
+
     def load_suppliers(self):
         generation = self._load_guard.next()
+        search = self.txt_search.text().strip()
+        params = {"page": self._current_page}
+        if search:
+            params["q"] = search
+
         self.btn_refresh.setEnabled(False)
         self.btn_refresh.setText("Loading...")
 
         api_client.get(
             endpoints.SUPPLIERS,
+            params=params,
             timeout=15,
             owner=self,
             on_success=lambda result: self._on_suppliers_loaded(generation, result),
@@ -322,7 +501,15 @@ class SuppliersPage(QWidget):
     def _on_suppliers_loaded(self, generation, result):
         if not self._load_guard.is_current(generation):
             return
-        self.suppliers = extract_results(result)
+
+        items = extract_results(result)
+        if not items and self._current_page > 1:
+            self._current_page -= 1
+            self.load_suppliers()
+            return
+
+        self._raw_response = result
+        self.suppliers = items
         self.filter_suppliers()
 
     def _on_suppliers_error(self, generation, err: APIError):
@@ -417,10 +604,28 @@ class SuppliersPage(QWidget):
             self.table.setCellWidget(row, 5, self._create_actions_cell(supplier))
             self.table.setRowHeight(row, 54)
 
-        shown = len(suppliers)
-        total = len(self.suppliers)
+        search = self.txt_search.text().strip()
+        self.empty_state.set_visible_for_count(
+            len(suppliers),
+            title="No matching suppliers" if search else "No suppliers yet",
+            subtitle=(
+                f'Nothing matched "{search}". Try another name, contact, phone, or email.'
+                if search
+                else "Click '+ Add Supplier' to register your first vendor."
+            ),
+        )
 
-        if is_filtered:
+        self.pagination.update_from_response(
+            self._raw_response, self._current_page, len(suppliers)
+        )
+
+        shown = len(suppliers)
+        if isinstance(self._raw_response, dict) and "count" in self._raw_response:
+            total = int(self._raw_response.get("count") or 0)
+        else:
+            total = len(self.suppliers)
+
+        if is_filtered and shown != total:
             self.lbl_count.setText(f"Showing {shown} of {total} suppliers")
             self.lbl_count_badge.setText(f"{shown} / {total} shown")
         else:
@@ -430,6 +635,7 @@ class SuppliersPage(QWidget):
 
     def add_supplier(self):
         if SupplierForm(self.token, parent=self).exec():
+            self._current_page = 1
             self.load_suppliers()
 
     def edit_supplier(self, supplier):
