@@ -1,8 +1,0 @@
-
-Django==5.2.*
-djangorestframework
-psycopg[binary]
-PySide6
-requests
-python-dotenv
-djangorestframework-authtoken

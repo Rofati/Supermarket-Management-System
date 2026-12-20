@@ -1,5 +1,7 @@
 from datetime import date, datetime, timedelta
 import importlib
+import inspect
+import traceback
 
 from PySide6.QtCore import QByteArray, QSize, Qt, Signal
 from PySide6.QtGui import QIcon, QPainter, QPixmap
@@ -53,7 +55,14 @@ SVG_TEMPLATE = (
 )
 
 RIGHT_ALIGN = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-EXCLUDED_SALE_STATUSES = {"VOID", "VOIDED", "CANCELLED", "CANCELED", "REFUNDED"}
+EXCLUDED_SALE_STATUSES = {
+    "OPEN",
+    "VOID",
+    "VOIDED",
+    "CANCELLED",
+    "CANCELED",
+    "REFUNDED",
+}
 
 
 def _load_sales_chart_class():
@@ -148,7 +157,7 @@ class DashboardWindow(QWidget):
 
     OPTIONAL_PAGES = {
         "Purchases": ("purchases", "PurchasesPage", "purchases_page", "load_purchases"),
-        "Payments": ("payments", "PaymentsPage", "payments_page", "load_payments"),
+        "Payments": ("payments", "PaymentsPage", "payments_page", "load_all"),
         "Expenses": ("expenses", "ExpensesPage", "expenses_page", "load_expenses"),
         "Employees": ("employees", "EmployeesPage", "employees_page", "load_employees"),
         "Reports": ("reports", "ReportsPage", "reports_page", "load_reports"),
@@ -243,7 +252,10 @@ class DashboardWindow(QWidget):
         self._current_page_name = "Overview"
         self._stats_guard = RequestGuard()
         self._sales_guard = RequestGuard()
+        self._sales_summary_guard = RequestGuard()
+        self._sales_trend_guard = RequestGuard()
         self._server_today_sales_received = False
+        self._server_sales_trend_received = False
         self.sales_chart = None
         self.allowed_pages = self._resolve_allowed_pages()
 
@@ -581,12 +593,34 @@ class DashboardWindow(QWidget):
 
     def load_overview_stats(self):
         self._server_today_sales_received = False
+        self._server_sales_trend_received = False
 
         stats_gen = self._stats_guard.next()
         api_client.get(
             endpoints.PRODUCTS_SUMMARY,
             owner=self,
             on_success=lambda data: self._apply_overview_stats(stats_gen, data),
+        )
+
+        summary_url = getattr(
+            endpoints, "POS_SALES_SUMMARY", "/api/auth/pos/sales/summary/"
+        )
+        summary_gen = self._sales_summary_guard.next()
+        api_client.get(
+            summary_url,
+            owner=self,
+            on_success=lambda data: self._apply_sales_summary(summary_gen, data),
+        )
+
+        trend_url = getattr(
+            endpoints, "POS_SALES_TREND", "/api/auth/pos/sales/trend/"
+        )
+        trend_gen = self._sales_trend_guard.next()
+        api_client.get(
+            trend_url,
+            params={"days": 7},
+            owner=self,
+            on_success=lambda data: self._apply_sales_trend(trend_gen, data),
         )
 
         sales_gen = self._sales_guard.next()
@@ -607,7 +641,9 @@ class DashboardWindow(QWidget):
             "low_stock": str(data.get("low_stock", 0)),
             "stock_valuation": format_currency(data.get("stock_valuation", 0)),
         }
-        if "today_sales" in data or "total_sales" in data:
+        if not self._server_today_sales_received and (
+            "today_sales" in data or "total_sales" in data
+        ):
             self._server_today_sales_received = True
             val = data.get("today_sales", data.get("total_sales", 0))
             updates["total_sales"] = format_currency(val)
@@ -616,6 +652,38 @@ class DashboardWindow(QWidget):
             label = self.stat_labels.get(key)
             if label is not None:
                 label.setText(text)
+
+    def _apply_sales_summary(self, generation, data):
+        if not self._sales_summary_guard.is_current(generation) or not isinstance(data, dict):
+            return
+        if "today_sales" not in data and "today_revenue" not in data:
+            return
+        self._server_today_sales_received = True
+        val = data.get("today_sales", data.get("today_revenue", 0))
+        label = self.stat_labels.get("total_sales")
+        if label is not None:
+            label.setText(format_currency(val))
+
+    def _apply_sales_trend(self, generation, data):
+        if not self._sales_trend_guard.is_current(generation):
+            return
+        series = extract_results(data)
+        if not series or self.sales_chart is None or not hasattr(self.sales_chart, "set_data"):
+            return
+
+        chart_points = []
+        for entry in series:
+            if not isinstance(entry, dict):
+                continue
+            day = _parse_local_date(entry.get("date"))
+            short_label = day.strftime("%a") if day else str(entry.get("label") or "")
+            tooltip = day.strftime("%a, %d %b %Y") if day else short_label
+            total_val = float(entry.get("total") or 0)
+            chart_points.append((short_label, total_val, tooltip))
+
+        if chart_points:
+            self._server_sales_trend_received = True
+            self.sales_chart.set_data(chart_points)
 
     def _apply_recent_sales(self, generation, data):
         if not self._sales_guard.is_current(generation):
@@ -671,7 +739,11 @@ class DashboardWindow(QWidget):
         if sales_label is not None and not self._server_today_sales_received:
             sales_label.setText(format_currency(today_total))
 
-        if self.sales_chart is not None and hasattr(self.sales_chart, "set_data"):
+        if (
+            not self._server_sales_trend_received
+            and self.sales_chart is not None
+            and hasattr(self.sales_chart, "set_data")
+        ):
             chart_points = [
                 (
                     day.strftime("%a"),
@@ -700,6 +772,21 @@ class DashboardWindow(QWidget):
 
         return page
 
+    def _instantiate_page(self, page_cls):
+        kwargs = {
+            "token": self.token,
+            "username": self.username,
+        }
+        try:
+            params = inspect.signature(page_cls.__init__).parameters
+            if "user_data" in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+            ):
+                kwargs["user_data"] = self.user_data
+        except (TypeError, ValueError):
+            pass
+        return page_cls(**kwargs)
+
     def _load_optional_page(self, page_name):
         spec = self.OPTIONAL_PAGES.get(page_name)
         if not spec:
@@ -708,11 +795,17 @@ class DashboardWindow(QWidget):
         try:
             mod = importlib.import_module(module_name)
             page_cls = getattr(mod, class_name)
-        except (ImportError, AttributeError):
+        except ModuleNotFoundError as exc:
+            if exc.name == module_name:
+                return None
+            traceback.print_exc()
+            return None
+        except Exception:
+            traceback.print_exc()
             return None
 
         self.PAGE_REGISTRY[page_name] = (page_cls, attr_name, refresh_method)
-        page = page_cls(token=self.token, username=self.username)
+        page = self._instantiate_page(page_cls)
         setattr(self, attr_name, page)
         return page
 
@@ -724,7 +817,7 @@ class DashboardWindow(QWidget):
             page = self.create_overview_page()
         elif page_name in self.PAGE_REGISTRY:
             page_cls, attr_name, _refresh_method = self.PAGE_REGISTRY[page_name]
-            page = page_cls(token=self.token, username=self.username)
+            page = self._instantiate_page(page_cls)
             setattr(self, attr_name, page)
         else:
             page = self._load_optional_page(page_name) or self.create_placeholder_page(page_name)
