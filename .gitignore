@@ -1,4 +1,82 @@
-.env
-venv/
+# Python Bytecode & Caches
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+*.egg
+.installed.cfg
+pip-log.txt
+pip-delete-this-directory.txt
+# Virtual Environments (root, backend & desktop)
+.venv/
+venv/
+env/
+ENV/
+.virtualenv/
+# Secrets & Environment Variables
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+# Django Backend
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+backend/staticfiles/
+backend/media/
+staticfiles/
+media/
+# Database dumps & backups
+*.sql
+*.dump
+*.bak
+# PySide6 Desktop & Packaging (PyInstaller / Nuitka)
+build/
+dist/
+*.dist/
+*.build/
+*.onefile-build/
+*.spec
+*.exe
+*.msi
+*.app
+*.dmg
+*.autosave
+*.ui~
+# Testing, Coverage & Linters
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+.flake8
+coverage.xml
+# IDEs & Editors
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+*.swp
+*.swo
+*~
+# Operating System Files (Windows / macOS / Linux)
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
