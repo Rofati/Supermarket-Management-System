@@ -385,32 +385,55 @@ class InventoryPage(QWidget):
 
         return search_layout, search_input, search_button
 
-    def _configure_inventory_table(self, table):
-        """
-        Keep header sections and body columns on identical geometry.
-        """
+    
+def _configure_inventory_table(self, table):
+    """
+    Configure professional inventory table styling
+    and consistent header/body alignment.
+    """
 
-        header = table.horizontalHeader()
+    header = table.horizontalHeader()
 
-        header.setDefaultAlignment(LEFT_ALIGN)
+    header.setDefaultAlignment(
+        Qt.AlignmentFlag.AlignVCenter
+        | Qt.AlignmentFlag.AlignLeft
+    )
 
-        # All sections use the same stretch behaviour.
-        header.setSectionResizeMode(
-            QHeaderView.ResizeMode.Stretch
-        )
+    header.setSectionResizeMode(
+        QHeaderView.ResizeMode.Stretch
+    )
 
-        header.setStretchLastSection(True)
-        header.setMinimumSectionSize(72)
+    header.setStretchLastSection(True)
+    header.setMinimumSectionSize(72)
 
-        table.setWordWrap(False)
+    # Professional RA Supermarket table header
+    header.setStyleSheet("""
+        QHeaderView::section {
+            background-color: #14243D;
+            color: #FFFFFF;
+            padding: 11px 8px;
+            border: none;
+            border-right: 1px solid #263B59;
+            border-bottom: 2px solid #2563EB;
+            font-size: 12px;
+            font-weight: 600;
+        }
 
-        table.setHorizontalScrollMode(
-            table.ScrollMode.ScrollPerPixel
-        )
+        QHeaderView::section:hover {
+            background-color: #1E3A5F;
+        }
+    """)
 
-        table.setTextElideMode(
-            Qt.TextElideMode.ElideRight
-        )
+    table.setWordWrap(False)
+
+    table.setHorizontalScrollMode(
+        table.ScrollMode.ScrollPerPixel
+    )
+
+    table.setTextElideMode(
+        Qt.TextElideMode.ElideRight
+    )
+
 
     def create_stock_tab(self):
         widget = QWidget()
