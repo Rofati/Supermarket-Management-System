@@ -3,6 +3,7 @@ from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.db.models.functions import TruncDate
 from django.shortcuts import get_object_or_404
@@ -59,7 +60,9 @@ def _paginate_queryset(request, queryset, default_size=25, max_size=200):
     def _page_url(target_page):
         params = request.GET.copy()
         params["page"] = str(target_page)
-        return request.build_absolute_uri(f"{request.path}?{params.urlencode()}")
+        return request.build_absolute_uri(
+            f"{request.path}?{params.urlencode()}"
+        )
 
     return items, {
         "count": total,
@@ -70,7 +73,10 @@ def _paginate_queryset(request, queryset, default_size=25, max_size=200):
 
 def sale_details(sale):
     payments = list(sale.payments.all())
-    total_paid = sum((payment.amount for payment in payments), Decimal("0.00"))
+    total_paid = sum(
+        (payment.amount for payment in payments),
+        Decimal("0.00"),
+    )
 
     return {
         "id": sale.id,
@@ -82,7 +88,9 @@ def sale_details(sale):
         "total_amount": str(sale.total_amount),
         "total_paid": str(total_paid),
         "balance": str(sale.total_amount - total_paid),
-        "created_at": sale.created_at.isoformat() if sale.created_at else None,
+        "created_at": (
+            sale.created_at.isoformat() if sale.created_at else None
+        ),
         "items": [
             {
                 "id": item.id,
@@ -102,7 +110,8 @@ def sale_details(sale):
                 "amount": str(payment.amount),
                 "reference": payment.reference,
                 "created_at": (
-                    payment.created_at.isoformat() if payment.created_at else None
+                    payment.created_at.isoformat()
+                    if payment.created_at else None
                 ),
             }
             for payment in payments
@@ -112,8 +121,12 @@ def sale_details(sale):
 
 def _sale_list_row(sale):
     payments = list(sale.payments.all())
-    total_paid = sum((p.amount for p in payments), Decimal("0.00"))
-    methods = sorted({p.method for p in payments})
+    total_paid = sum(
+        (payment.amount for payment in payments),
+        Decimal("0.00"),
+    )
+    methods = sorted({payment.method for payment in payments})
+
     return {
         "id": sale.id,
         "reference": sale.reference,
@@ -126,14 +139,21 @@ def _sale_list_row(sale):
         "balance": str(sale.total_amount - total_paid),
         "item_count": sale.items.count(),
         "payment_methods": ", ".join(methods) if methods else "-",
-        "created_at": sale.created_at.isoformat() if sale.created_at else None,
+        "created_at": (
+            sale.created_at.isoformat() if sale.created_at else None
+        ),
     }
 
 
 def get_owned_sale(sale_id, user, allow_manager=False):
-    qs = Sale.objects.select_related("cashier").prefetch_related("items", "payments")
+    qs = (
+        Sale.objects.select_related("cashier")
+        .prefetch_related("items", "payments")
+    )
+
     if allow_manager and _is_manager(user):
         return get_object_or_404(qs, pk=sale_id)
+
     return get_object_or_404(qs, pk=sale_id, cashier=user)
 
 
@@ -153,8 +173,10 @@ def product_search(request):
 
     for product in products:
         image_url = (
-            request.build_absolute_uri(product.image.url) if product.image else None
+            request.build_absolute_uri(product.image.url)
+            if product.image else None
         )
+
         data.append({
             "id": product.id,
             "name": product.name,
@@ -172,18 +194,53 @@ def product_search(request):
 @permission_classes([IsAuthenticated])
 def sales_collection(request):
     if request.method == "POST":
-        reference = f"SALE-{uuid.uuid4().hex[:12].upper()}"
+        # A sale is created only when the first product is selected.
+        # Empty POST requests must never create empty OPEN sales.
+        barcode = str(request.data.get("barcode") or "").strip()
+        quantity_value = request.data.get("quantity", "1")
+
+        if not barcode:
+            return error_response("Product barcode is required.")
+
         try:
-            sale = create_sale(reference=reference, cashier=request.user)
-            return Response(sale_details(sale), status=status.HTTP_201_CREATED)
-        except ValidationError as exc:
+            quantity = Decimal(str(quantity_value))
+
+            reference = f"SALE-{uuid.uuid4().hex[:12].upper()}"
+
+            # Sale creation and first-item addition are one operation.
+            # If the product or quantity is invalid, the sale is rolled back.
+            with transaction.atomic():
+                sale = create_sale(
+                    reference=reference,
+                    cashier=request.user,
+                )
+
+                add_product_to_sale(
+                    sale_id=sale.id,
+                    barcode=barcode,
+                    quantity=quantity,
+                    cashier=request.user,
+                )
+
+                sale = get_owned_sale(sale.id, request.user)
+
+            return Response(
+                sale_details(sale),
+                status=status.HTTP_201_CREATED,
+            )
+
+        except (ValidationError, InvalidOperation) as exc:
             return error_response(exc)
+
+        except Product.DoesNotExist:
+            return error_response("Product not found.")
 
     qs = (
         Sale.objects.select_related("cashier")
         .prefetch_related("items", "payments")
         .order_by("-created_at")
     )
+
     if not _is_manager(request.user):
         qs = qs.filter(cashier=request.user)
 
@@ -203,23 +260,34 @@ def sales_collection(request):
     if method in ("CASH", "MPESA", "CARD"):
         qs = qs.filter(payments__method=method).distinct()
 
-    date_from = parse_date(request.GET.get("date_from", "").strip())
+    date_from = parse_date(
+        request.GET.get("date_from", "").strip()
+    )
     if date_from:
         qs = qs.filter(created_at__date__gte=date_from)
 
-    date_to = parse_date(request.GET.get("date_to", "").strip())
+    date_to = parse_date(
+        request.GET.get("date_to", "").strip()
+    )
     if date_to:
         qs = qs.filter(created_at__date__lte=date_to)
 
     page_items, meta = _paginate_queryset(request, qs)
-    meta["results"] = [_sale_list_row(sale) for sale in page_items]
+    meta["results"] = [
+        _sale_list_row(sale) for sale in page_items
+    ]
+
     return Response(meta)
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def payments_list(request):
-    qs = Payment.objects.select_related("sale", "sale__cashier").order_by("-created_at")
+    qs = (
+        Payment.objects.select_related("sale", "sale__cashier")
+        .order_by("-created_at")
+    )
+
     if not _is_manager(request.user):
         qs = qs.filter(sale__cashier=request.user)
 
@@ -239,15 +307,23 @@ def payments_list(request):
     if sale_status in ("OPEN", "COMPLETED", "VOID"):
         qs = qs.filter(sale__status=sale_status)
 
-    date_from = parse_date(request.GET.get("date_from", "").strip())
+    date_from = parse_date(
+        request.GET.get("date_from", "").strip()
+    )
     if date_from:
         qs = qs.filter(created_at__date__gte=date_from)
 
-    date_to = parse_date(request.GET.get("date_to", "").strip())
+    date_to = parse_date(
+        request.GET.get("date_to", "").strip()
+    )
     if date_to:
         qs = qs.filter(created_at__date__lte=date_to)
 
-    summary_qs = qs if sale_status == "VOID" else qs.exclude(sale__status="VOID")
+    summary_qs = (
+        qs if sale_status == "VOID"
+        else qs.exclude(sale__status="VOID")
+    )
+
     totals = summary_qs.aggregate(
         total_collected=Sum("amount"),
         cash_total=Sum("amount", filter=Q(method="CASH")),
@@ -257,13 +333,23 @@ def payments_list(request):
     )
 
     page_items, meta = _paginate_queryset(request, qs)
+
     meta["summary"] = {
-        "total_collected": str(totals["total_collected"] or Decimal("0.00")),
-        "cash_total": str(totals["cash_total"] or Decimal("0.00")),
-        "mpesa_total": str(totals["mpesa_total"] or Decimal("0.00")),
-        "card_total": str(totals["card_total"] or Decimal("0.00")),
+        "total_collected": str(
+            totals["total_collected"] or Decimal("0.00")
+        ),
+        "cash_total": str(
+            totals["cash_total"] or Decimal("0.00")
+        ),
+        "mpesa_total": str(
+            totals["mpesa_total"] or Decimal("0.00")
+        ),
+        "card_total": str(
+            totals["card_total"] or Decimal("0.00")
+        ),
         "payment_count": totals["payment_count"] or 0,
     }
+
     meta["results"] = [
         {
             "id": payment.id,
@@ -271,17 +357,20 @@ def payments_list(request):
             "sale_reference": payment.sale.reference,
             "sale_status": payment.sale.status,
             "cashier": (
-                payment.sale.cashier.username if payment.sale.cashier else "-"
+                payment.sale.cashier.username
+                if payment.sale.cashier else "-"
             ),
             "method": payment.method,
             "amount": str(payment.amount),
             "reference": payment.reference or "",
             "created_at": (
-                payment.created_at.isoformat() if payment.created_at else None
+                payment.created_at.isoformat()
+                if payment.created_at else None
             ),
         }
         for payment in page_items
     ]
+
     return Response(meta)
 
 
@@ -296,6 +385,7 @@ def sales_summary(request):
         revenue=Sum("total_amount"),
         count=Count("id"),
     )
+
     payment_agg = Payment.objects.filter(
         sale__status="COMPLETED",
         created_at__date=today,
@@ -306,12 +396,22 @@ def sales_summary(request):
     )
 
     return Response({
-        "today_sales": str(today_agg["revenue"] or Decimal("0.00")),
-        "today_revenue": str(today_agg["revenue"] or Decimal("0.00")),
+        "today_sales": str(
+            today_agg["revenue"] or Decimal("0.00")
+        ),
+        "today_revenue": str(
+            today_agg["revenue"] or Decimal("0.00")
+        ),
         "today_transactions": today_agg["count"] or 0,
-        "today_cash": str(payment_agg["cash"] or Decimal("0.00")),
-        "today_mpesa": str(payment_agg["mpesa"] or Decimal("0.00")),
-        "today_card": str(payment_agg["card"] or Decimal("0.00")),
+        "today_cash": str(
+            payment_agg["cash"] or Decimal("0.00")
+        ),
+        "today_mpesa": str(
+            payment_agg["mpesa"] or Decimal("0.00")
+        ),
+        "today_card": str(
+            payment_agg["card"] or Decimal("0.00")
+        ),
     })
 
 
@@ -319,7 +419,10 @@ def sales_summary(request):
 @permission_classes([IsAuthenticated])
 def sales_trend(request):
     try:
-        days = max(1, min(int(request.GET.get("days", 7)), 90))
+        days = max(
+            1,
+            min(int(request.GET.get("days", 7)), 90),
+        )
     except (TypeError, ValueError):
         days = 7
 
@@ -334,18 +437,27 @@ def sales_trend(request):
         )
         .annotate(day=TruncDate("created_at"))
         .values("day")
-        .annotate(total=Sum("total_amount"), count=Count("id"))
+        .annotate(
+            total=Sum("total_amount"),
+            count=Count("id"),
+        )
     )
-    by_day = {row["day"]: row for row in rows}
 
+    by_day = {row["day"]: row for row in rows}
     series = []
+
     for offset in range(days):
         day = start_date + timedelta(days=offset)
         entry = by_day.get(day)
+
         series.append({
             "date": day.isoformat(),
             "label": day.strftime("%a %d"),
-            "total": str(entry["total"] if entry and entry["total"] else Decimal("0.00")),
+            "total": str(
+                entry["total"]
+                if entry and entry["total"]
+                else Decimal("0.00")
+            ),
             "transactions": entry["count"] if entry else 0,
         })
 
@@ -363,16 +475,20 @@ def add_sale_item(request, sale_id):
 
     try:
         quantity = Decimal(str(quantity))
+
         add_product_to_sale(
             sale_id=sale_id,
             barcode=barcode,
             quantity=quantity,
             cashier=request.user,
         )
+
         sale = get_owned_sale(sale_id, request.user)
         return Response(sale_details(sale))
+
     except (ValidationError, InvalidOperation) as exc:
         return error_response(exc)
+
     except Product.DoesNotExist:
         return error_response("Product not found.")
 
@@ -382,13 +498,17 @@ def add_sale_item(request, sale_id):
 def sale_item_detail(request, sale_id, item_id):
     try:
         if request.method == "PATCH":
-            quantity = Decimal(str(request.data.get("quantity", "")))
+            quantity = Decimal(
+                str(request.data.get("quantity", ""))
+            )
+
             update_sale_item(
                 sale_id=sale_id,
                 item_id=item_id,
                 quantity=quantity,
                 cashier=request.user,
             )
+
         elif request.method == "DELETE":
             remove_sale_item(
                 sale_id=sale_id,
@@ -398,10 +518,15 @@ def sale_item_detail(request, sale_id, item_id):
 
         sale = get_owned_sale(sale_id, request.user)
         return Response(sale_details(sale))
+
     except (ValidationError, InvalidOperation) as exc:
         return error_response(exc)
+
     except Sale.DoesNotExist:
-        return error_response("Sale not found.", status.HTTP_404_NOT_FOUND)
+        return error_response(
+            "Sale not found.",
+            status.HTTP_404_NOT_FOUND,
+        )
 
 
 @api_view(["POST"])
@@ -419,8 +544,10 @@ def record_sale_payment(request, sale_id):
             reference=reference,
             cashier=request.user,
         )
+
         sale = get_owned_sale(sale_id, request.user)
         return Response(sale_details(sale))
+
     except (ValidationError, InvalidOperation) as exc:
         return error_response(exc)
 
@@ -429,9 +556,19 @@ def record_sale_payment(request, sale_id):
 @permission_classes([IsAuthenticated])
 def finish_sale(request, sale_id):
     try:
-        sale = complete_sale(sale_id=sale_id, cashier=request.user)
-        sale = get_owned_sale(sale.id, request.user, allow_manager=True)
+        sale = complete_sale(
+            sale_id=sale_id,
+            cashier=request.user,
+        )
+
+        sale = get_owned_sale(
+            sale.id,
+            request.user,
+            allow_manager=True,
+        )
+
         return Response(sale_details(sale))
+
     except ValidationError as exc:
         return error_response(exc)
 
@@ -440,10 +577,22 @@ def finish_sale(request, sale_id):
 @permission_classes([IsAuthenticated])
 def void_sale_view(request, sale_id):
     reason = request.data.get("reason", "")
+
     try:
-        sale = void_sale(sale_id=sale_id, user=request.user, reason=reason)
-        sale = get_owned_sale(sale.id, request.user, allow_manager=True)
+        sale = void_sale(
+            sale_id=sale_id,
+            user=request.user,
+            reason=reason,
+        )
+
+        sale = get_owned_sale(
+            sale.id,
+            request.user,
+            allow_manager=True,
+        )
+
         return Response(sale_details(sale))
+
     except ValidationError as exc:
         return error_response(exc)
 
@@ -451,12 +600,20 @@ def void_sale_view(request, sale_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_sale(request, sale_id):
-    sale = get_owned_sale(sale_id, request.user, allow_manager=True)
+    sale = get_owned_sale(
+        sale_id,
+        request.user,
+        allow_manager=True,
+    )
     return Response(sale_details(sale))
 
 
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def sale_receipt_view(request, sale_id):
-    sale = get_owned_sale(sale_id, request.user, allow_manager=True)
+    sale = get_owned_sale(
+        sale_id,
+        request.user,
+        allow_manager=True,
+    )
     return Response(sale_details(sale))
