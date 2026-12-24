@@ -1,7 +1,8 @@
 
-from django.db import models
-from django.core.validators import MinValueValidator
 from decimal import Decimal
+
+from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
 
 
 class Category(models.Model):
@@ -24,39 +25,91 @@ class Supplier(models.Model):
 
 
 class Product(models.Model):
-    name = models.CharField(max_length=200)
-    barcode = models.CharField(
-        max_length=100, unique=True, null=True, blank=True
 
+    TAX_CATEGORY_CHOICES = [
+        ("UNCLASSIFIED", "Unclassified - Review Required"),
+        ("STANDARD", "Standard Rated"),
+        ("ZERO_RATED", "Zero Rated"),
+        ("EXEMPT", "Exempt"),
+    ]
+
+    name = models.CharField(max_length=200)
+
+    barcode = models.CharField(
+        max_length=100,
+        unique=True,
+        null=True,
+        blank=True,
     )
+
     image = models.ImageField(
-    upload_to="products/",
-    blank=True,
-    null=True
-)
+        upload_to="products/",
+        blank=True,
+        null=True,
+    )
+
     category = models.ForeignKey(
-        Category, on_delete=models.PROTECT, related_name="products"
+        Category,
+        on_delete=models.PROTECT,
+        related_name="products",
     )
+
     supplier = models.ForeignKey(
-        Supplier, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="products"
+        Supplier,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="products",
     )
+
     purchase_price = models.DecimalField(
-        max_digits=12, decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.00"))]
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
     )
+
     selling_price = models.DecimalField(
-        max_digits=12, decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.00"))]
+        max_digits=12,
+        decimal_places=2,
+        validators=[MinValueValidator(Decimal("0.00"))],
     )
+
+    # VAT classification
+    tax_category = models.CharField(
+        max_length=20,
+        choices=TAX_CATEGORY_CHOICES,
+        default="UNCLASSIFIED",
+    )
+
+    tax_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("16.00"),
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+            MaxValueValidator(Decimal("100.00")),
+        ],
+    )
+
+    # Shelf prices include VAT by default.
+    price_includes_tax = models.BooleanField(default=True)
+
     current_stock = models.DecimalField(
-        max_digits=12, decimal_places=3, default=Decimal("0.000")
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("0.000"),
     )
+
     reorder_level = models.DecimalField(
-        max_digits=12, decimal_places=3, default=Decimal("5.000")
+        max_digits=12,
+        decimal_places=3,
+        default=Decimal("5.000"),
     )
+
     unit = models.CharField(max_length=20, default="pcs")
+
     is_active = models.BooleanField(default=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -68,6 +121,7 @@ class Product(models.Model):
 
 
 class StockMovement(models.Model):
+
     MOVEMENT_TYPES = [
         ("PURCHASE", "Purchase"),
         ("SALE", "Sale"),
@@ -77,15 +131,25 @@ class StockMovement(models.Model):
     ]
 
     product = models.ForeignKey(
-        Product, on_delete=models.PROTECT,
-        related_name="stock_movements"
+        Product,
+        on_delete=models.PROTECT,
+        related_name="stock_movements",
     )
+
     movement_type = models.CharField(
-        max_length=20, choices=MOVEMENT_TYPES
+        max_length=20,
+        choices=MOVEMENT_TYPES,
     )
-    quantity = models.DecimalField(max_digits=12, decimal_places=3)
+
+    quantity = models.DecimalField(
+        max_digits=12,
+        decimal_places=3,
+    )
+
     reference = models.CharField(max_length=100, blank=True)
+
     notes = models.TextField(blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):

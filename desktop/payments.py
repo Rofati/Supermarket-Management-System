@@ -69,15 +69,8 @@ STATUS_LABELS = {
 }
 
 
-def configure_payments_table(
-    table,
-    widths=None,
-    stretch_column=None,
-):
-    """
-    Shared professional table appearance for Payments,
-    Sales History and sale detail tables.
-    """
+def configure_payments_table(table, widths=None, stretch_column=None):
+    """Shared professional table appearance."""
 
     header = table.horizontalHeader()
 
@@ -85,7 +78,6 @@ def configure_payments_table(
     header.setSectionResizeMode(
         QHeaderView.ResizeMode.Interactive
     )
-
     header.setMinimumSectionSize(70)
     header.setStretchLastSection(False)
 
@@ -110,7 +102,6 @@ def configure_payments_table(
             font-size: 12px;
             font-weight: 600;
         }
-
         QHeaderView::section:hover {
             background-color: #1E3A5F;
         }
@@ -118,14 +109,10 @@ def configure_payments_table(
 
     table.setAlternatingRowColors(True)
     table.setWordWrap(False)
-
     table.setHorizontalScrollMode(
         table.ScrollMode.ScrollPerPixel
     )
-
-    table.setTextElideMode(
-        Qt.TextElideMode.ElideRight
-    )
+    table.setTextElideMode(Qt.TextElideMode.ElideRight)
 
     table.setStyleSheet("""
         QTableWidget {
@@ -136,17 +123,14 @@ def configure_payments_table(
             selection-background-color: #DBEAFE;
             selection-color: #172033;
         }
-
         QTableWidget::item {
             padding: 5px 8px;
             border-bottom: 1px solid #E2E8F0;
         }
-
         QTableWidget::item:selected {
             background-color: #DBEAFE;
             color: #172033;
         }
-
         QTableCornerButton::section {
             background-color: #14243D;
             border: none;
@@ -155,7 +139,7 @@ def configure_payments_table(
 
 
 class _TablePaginationBar(QFrame):
-    """Lightweight DRF-compatible pagination footer."""
+    """DRF-compatible pagination footer."""
 
     page_changed = Signal(int)
 
@@ -178,7 +162,6 @@ class _TablePaginationBar(QFrame):
                 border: 1px solid #CBD5E1;
                 border-radius: 8px;
             }
-
             QLabel#paginationInfo {
                 background-color: transparent;
                 border: none;
@@ -186,7 +169,6 @@ class _TablePaginationBar(QFrame):
                 font-size: 12px;
                 font-weight: 500;
             }
-
             QPushButton#paginationButton {
                 background-color: #F8FAFC;
                 color: #172033;
@@ -196,13 +178,11 @@ class _TablePaginationBar(QFrame):
                 font-size: 12px;
                 font-weight: 600;
             }
-
             QPushButton#paginationButton:hover:enabled {
                 background-color: #EFF6FF;
                 color: #2563EB;
                 border-color: #93C5FD;
             }
-
             QPushButton#paginationButton:disabled {
                 background-color: #F8FAFC;
                 color: #94A3B8;
@@ -293,7 +273,6 @@ class _TablePaginationBar(QFrame):
         self.prev_button.setEnabled(
             has_prev and self.current_page > 1
         )
-
         self.next_button.setEnabled(
             has_next and self.current_page < total_pages
         )
@@ -310,7 +289,7 @@ class _TablePaginationBar(QFrame):
 
 
 class SaleDetailDialog(QDialog):
-    """Modal displaying line items, payment splits, print receipt, and void action."""
+    """Sale details, payment breakdown, receipt printing and voiding."""
 
     sale_voided = Signal()
 
@@ -330,30 +309,25 @@ class SaleDetailDialog(QDialog):
             QDialog {
                 background-color: #F1F5F9;
             }
-
             QFrame#detailCard {
                 background-color: #FFFFFF;
                 border: 1px solid #CBD5E1;
                 border-radius: 10px;
             }
-
             QFrame#detailCard QLabel {
                 background-color: transparent;
                 border: none;
             }
-
             QLabel#metaKey {
                 color: #64748B;
                 font-size: 11px;
                 font-weight: 700;
             }
-
             QLabel#metaValue {
                 color: #0F172A;
                 font-size: 13px;
                 font-weight: 600;
             }
-
             QLabel#totalLabel {
                 color: #0F172A;
                 font-size: 15px;
@@ -395,7 +369,6 @@ class SaleDetailDialog(QDialog):
 
         root.addWidget(meta_card)
 
-        # Items table
         items_card = QFrame()
         items_card.setObjectName("detailCard")
         items_card.setAttribute(
@@ -430,7 +403,6 @@ class SaleDetailDialog(QDialog):
         items_layout.addWidget(self.items_table, 1)
         root.addWidget(items_card, 3)
 
-        # Payments and totals
         bottom_row = QHBoxLayout()
         bottom_row.setSpacing(12)
 
@@ -491,7 +463,6 @@ class SaleDetailDialog(QDialog):
         bottom_row.addWidget(totals_card, 2)
         root.addLayout(bottom_row, 2)
 
-        # Action buttons
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
@@ -595,10 +566,7 @@ class SaleDetailDialog(QDialog):
             "font-size: 13px; font-weight: 700;"
         )
 
-        self.lbl_cashier.setText(
-            data.get("cashier") or "-"
-        )
-
+        self.lbl_cashier.setText(data.get("cashier") or "-")
         self.lbl_date.setText(
             format_timestamp(data.get("created_at"))
         )
@@ -849,17 +817,9 @@ class SaleDetailDialog(QDialog):
                 or ""
             )
 
-            quantity = format_qty(
-                item.get("quantity", 0)
-            )
-
-            unit_price = format_currency(
-                item.get("unit_price", 0)
-            )
-
-            line_total = format_currency(
-                item.get("line_total", 0)
-            )
+            quantity = format_qty(item.get("quantity", 0))
+            unit_price = format_currency(item.get("unit_price", 0))
+            line_total = format_currency(item.get("line_total", 0))
 
             lines.append(name[:38])
             lines.append(
@@ -970,7 +930,6 @@ class PaymentsPage(QWidget):
         main_layout.setContentsMargins(0, 10, 0, 0)
         main_layout.setSpacing(14)
 
-        # Top action bar
         action_bar = QHBoxLayout()
 
         hint = QLabel(
@@ -992,7 +951,6 @@ class PaymentsPage(QWidget):
 
         main_layout.addLayout(action_bar)
 
-        # KPI summary cards
         summary_layout = QGridLayout()
         summary_layout.setSpacing(12)
 
@@ -1078,7 +1036,6 @@ class PaymentsPage(QWidget):
 
         main_layout.addLayout(summary_layout)
 
-        # Main tabs
         self.tabs = QTabWidget()
 
         self.tabs.addTab(
@@ -1184,10 +1141,6 @@ class PaymentsPage(QWidget):
         )
 
     def _create_filter_field(self, title, widget, width=None):
-        """
-        Build a labelled, consistently sized filter control.
-        """
-
         container = QWidget()
 
         if width:
@@ -1225,17 +1178,14 @@ class PaymentsPage(QWidget):
                 font-size: 12px;
                 font-weight: 500;
             }
-
             QDateEdit:hover {
                 border: 1px solid #93C5FD;
                 background-color: #FFFFFF;
             }
-
             QDateEdit:focus {
                 border: 1px solid #2563EB;
                 background-color: #FFFFFF;
             }
-
             QDateEdit::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: right center;
@@ -1249,7 +1199,6 @@ class PaymentsPage(QWidget):
                 background-color: #FFFFFF;
                 color: #172033;
             }
-
             QToolButton {
                 background-color: #14243D;
                 color: #FFFFFF;
@@ -1257,11 +1206,9 @@ class PaymentsPage(QWidget):
                 padding: 5px;
                 font-weight: 600;
             }
-
             QToolButton:hover {
                 background-color: #1E3A5F;
             }
-
             QCalendarWidget QAbstractItemView {
                 background-color: #FFFFFF;
                 color: #172033;
@@ -1286,24 +1233,20 @@ class PaymentsPage(QWidget):
                 font-size: 12px;
                 font-weight: 500;
             }
-
             QComboBox:hover {
                 border: 1px solid #93C5FD;
                 background-color: #FFFFFF;
             }
-
             QComboBox:focus {
                 border: 1px solid #2563EB;
                 background-color: #FFFFFF;
             }
-
             QComboBox::drop-down {
                 subcontrol-origin: padding;
                 subcontrol-position: right center;
                 width: 26px;
                 border-left: 1px solid #E2E8F0;
             }
-
             QComboBox QAbstractItemView {
                 background-color: #FFFFFF;
                 color: #172033;
@@ -1327,12 +1270,8 @@ class PaymentsPage(QWidget):
         layout = QVBoxLayout(widget)
         layout.setSpacing(10)
 
-        # Filter toolbar
         filter_card = QFrame()
-        self._style_card(
-            filter_card,
-            "paymentsFilterCard",
-        )
+        self._style_card(filter_card, "paymentsFilterCard")
 
         bar = QHBoxLayout(filter_card)
         bar.setContentsMargins(12, 10, 12, 10)
@@ -1344,7 +1283,6 @@ class PaymentsPage(QWidget):
         )
 
         self.pay_search.setMinimumHeight(38)
-
         self.pay_search.search_triggered.connect(
             self._on_payments_filter_changed
         )
@@ -1361,18 +1299,15 @@ class PaymentsPage(QWidget):
             self._on_payments_filter_changed
         )
 
+        # IMPORTANT: Payments Ledger defaults to TODAY.
         today = QDate.currentDate()
 
-        self.pay_from_date = self._create_date_edit(
-            today.addDays(-30)
-        )
-
+        self.pay_from_date = self._create_date_edit(today)
         self.pay_to_date = self._create_date_edit(today)
 
         self.pay_from_date.dateChanged.connect(
             self._on_payments_filter_changed
         )
-
         self.pay_to_date.dateChanged.connect(
             self._on_payments_filter_changed
         )
@@ -1382,7 +1317,6 @@ class PaymentsPage(QWidget):
             self.btn_pay_today,
             "todayFilterButton",
         )
-
         self.btn_pay_today.clicked.connect(
             self._set_payments_today
         )
@@ -1392,7 +1326,6 @@ class PaymentsPage(QWidget):
             self.btn_pay_view,
             "receiptButton",
         )
-
         self.btn_pay_view.clicked.connect(
             self._view_selected_payment_sale
         )
@@ -1428,8 +1361,6 @@ class PaymentsPage(QWidget):
 
         layout.addWidget(filter_card)
 
-        # Payments Ledger table
-        # Payment Ref has deliberately been removed.
         self.payments_table = create_table(
             [
                 "Date & Time",
@@ -1444,14 +1375,7 @@ class PaymentsPage(QWidget):
 
         configure_payments_table(
             self.payments_table,
-            widths=[
-                155,
-                145,
-                110,
-                135,
-                150,
-                125,
-            ],
+            widths=[155, 145, 110, 135, 150, 125],
             stretch_column=1,
         )
 
@@ -1469,7 +1393,6 @@ class PaymentsPage(QWidget):
         )
 
         self.payments_empty.show_empty()
-
         layout.addWidget(self.payments_table, 1)
 
         self.payments_pagination = _TablePaginationBar(
@@ -1490,13 +1413,8 @@ class PaymentsPage(QWidget):
         layout = QVBoxLayout(widget)
         layout.setSpacing(10)
 
-        # Sales filters
         filter_card = QFrame()
-
-        self._style_card(
-            filter_card,
-            "salesFilterCard",
-        )
+        self._style_card(filter_card, "salesFilterCard")
 
         bar = QHBoxLayout(filter_card)
         bar.setContentsMargins(12, 10, 12, 10)
@@ -1508,7 +1426,6 @@ class PaymentsPage(QWidget):
         )
 
         self.sales_search.setMinimumHeight(38)
-
         self.sales_search.search_triggered.connect(
             self._on_sales_filter_changed
         )
@@ -1525,29 +1442,24 @@ class PaymentsPage(QWidget):
             self._on_sales_filter_changed
         )
 
+        # IMPORTANT: Sales History also defaults to TODAY.
         today = QDate.currentDate()
 
-        self.sales_from_date = self._create_date_edit(
-            today.addDays(-30)
-        )
-
+        self.sales_from_date = self._create_date_edit(today)
         self.sales_to_date = self._create_date_edit(today)
 
         self.sales_from_date.dateChanged.connect(
             self._on_sales_filter_changed
         )
-
         self.sales_to_date.dateChanged.connect(
             self._on_sales_filter_changed
         )
 
         self.btn_sales_view = QPushButton("View Receipt")
-
         self._style_filter_button(
             self.btn_sales_view,
             "receiptButton",
         )
-
         self.btn_sales_view.clicked.connect(
             self._view_selected_sale
         )
@@ -1582,7 +1494,6 @@ class PaymentsPage(QWidget):
 
         layout.addWidget(filter_card)
 
-        # Sales History table
         self.sales_table = create_table(
             [
                 "Date & Time",
@@ -1601,15 +1512,8 @@ class PaymentsPage(QWidget):
         configure_payments_table(
             self.sales_table,
             widths=[
-                150,
-                130,
-                130,
-                75,
-                125,
-                125,
-                125,
-                130,
-                115,
+                150, 130, 130, 75, 125,
+                125, 125, 130, 115,
             ],
             stretch_column=1,
         )
@@ -1625,7 +1529,6 @@ class PaymentsPage(QWidget):
         )
 
         self.sales_empty.show_empty()
-
         layout.addWidget(self.sales_table, 1)
 
         self.sales_pagination = _TablePaginationBar(
@@ -1643,9 +1546,7 @@ class PaymentsPage(QWidget):
     def _filter_by_method(self, method_code):
         self.tabs.setCurrentIndex(0)
 
-        idx = self.pay_method_combo.findData(
-            method_code
-        )
+        idx = self.pay_method_combo.findData(method_code)
 
         if idx >= 0:
             self.pay_method_combo.setCurrentIndex(idx)
@@ -1796,35 +1697,27 @@ class PaymentsPage(QWidget):
 
             rows.append([
                 make_table_item(
-                    format_timestamp(
-                        payment.get("created_at")
-                    ),
+                    format_timestamp(payment.get("created_at")),
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     payment.get("sale_reference") or "-",
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     method_text,
                     align=LEFT_ALIGN,
                     color=method_color,
                 ),
-
+                # Amount column: LEFT aligned to match its heading.
                 make_table_item(
-                    format_currency(
-                        payment.get("amount", 0)
-                    ),
-                    align=RIGHT_ALIGN,
+                    format_currency(payment.get("amount", 0)),
+                    align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     payment.get("cashier") or "-",
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     status_text,
                     align=LEFT_ALIGN,
@@ -1839,7 +1732,7 @@ class PaymentsPage(QWidget):
                 LEFT_ALIGN,
                 LEFT_ALIGN,
                 LEFT_ALIGN,
-                RIGHT_ALIGN,
+                LEFT_ALIGN,
                 LEFT_ALIGN,
                 LEFT_ALIGN,
             ],
@@ -1939,53 +1832,37 @@ class PaymentsPage(QWidget):
 
             rows.append([
                 make_table_item(
-                    format_timestamp(
-                        sale.get("created_at")
-                    ),
+                    format_timestamp(sale.get("created_at")),
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     sale.get("reference") or "-",
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     sale.get("cashier") or "-",
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     str(sale.get("item_count", "-")),
                     align=CENTER_ALIGN,
                 ),
-
                 make_table_item(
-                    format_currency(
-                        sale.get("total_amount", 0)
-                    ),
+                    format_currency(sale.get("total_amount", 0)),
                     align=RIGHT_ALIGN,
                 ),
-
                 make_table_item(
-                    format_currency(
-                        sale.get("total_paid", 0)
-                    ),
+                    format_currency(sale.get("total_paid", 0)),
                     align=RIGHT_ALIGN,
                 ),
-
                 make_table_item(
-                    format_currency(
-                        sale.get("balance", 0)
-                    ),
+                    format_currency(sale.get("balance", 0)),
                     align=RIGHT_ALIGN,
                 ),
-
                 make_table_item(
                     sale.get("payment_methods") or "-",
                     align=LEFT_ALIGN,
                 ),
-
                 make_table_item(
                     status_text,
                     align=LEFT_ALIGN,
@@ -2023,7 +1900,10 @@ class PaymentsPage(QWidget):
                 f'Nothing matched "{search}" '
                 "for the selected filters."
                 if search
-                else "No sales were recorded in the selected date range."
+                else (
+                    "No sales were recorded "
+                    "in the selected date range."
+                )
             ),
         )
 
