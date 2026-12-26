@@ -1,11 +1,10 @@
-
 {
     "version": "2.0.0",
     "tasks": [
         {
             "label": "Backend (Django)",
             "type": "shell",
-            "command": ".\\venv\\Scripts\\python.exe manage.py runserver 127.0.0.1:8000",
+            "command": ".\\.venv\\Scripts\\python.exe manage.py runserver 127.0.0.1:8000",
             "options": {
                 "cwd": "${workspaceFolder}\\backend"
             },
@@ -21,7 +20,7 @@
         {
             "label": "Desktop (PySide6)",
             "type": "shell",
-            "command": "Start-Sleep -Seconds 3; .\\venv\\Scripts\\watchfiles.exe --filter python --target-type command '.\\venv\\Scripts\\python.exe main.py' .",
+            "command": "Start-Sleep -Seconds 3; .\\.venv\\Scripts\\watchfiles.exe --filter python --target-type command '.\\.venv\\Scripts\\python.exe main.py' .",
             "options": {
                 "cwd": "${workspaceFolder}\\desktop"
             },
