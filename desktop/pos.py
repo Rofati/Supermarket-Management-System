@@ -1,9 +1,25 @@
+
 from decimal import Decimal, InvalidOperation
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QDoubleValidator, QIcon, QKeySequence, QPixmap, QShortcut
+from PySide6.QtCore import (
+    QEvent,
+    QEasingCurve,
+    QSize,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+    Signal,
+)
+from PySide6.QtGui import (
+    QColor,
+    QDoubleValidator,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -15,6 +31,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSplitter,
+    QStyledItemDelegate,
+    QStyle,
+    QStyleOptionViewItem,
     QVBoxLayout,
     QWidget,
 )
@@ -27,6 +46,7 @@ from notifications import Notification
 from receipts import show_receipt
 from settings_store import settings_store
 from ui_widgets import (
+    AnimatedComboBox,
     DebouncedSearchBar,
     EmptyStateOverlay,
     create_table,
@@ -37,6 +57,120 @@ from ui_widgets import (
 
 PAYMENT_METHODS = ("CASH", "MPESA", "CARD")
 RIGHT_ALIGN = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+
+
+class AnimatedProductDelegate(QStyledItemDelegate):
+    """
+    Animated hover and selection highlighting for POS product results.
+
+    Hovered rows transition smoothly to a light blue background.
+    Selected rows use a stronger blue background.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.active_row = -1
+        self.progress = 0.0
+
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(160)
+        self.animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self.animation.valueChanged.connect(
+            self._on_animation_value_changed
+        )
+
+    def animate_to(self, row):
+        if row == self.active_row:
+            return
+
+        self.active_row = row
+
+        self.animation.stop()
+        self.animation.setStartValue(0.0)
+        self.animation.setEndValue(1.0)
+        self.animation.start()
+
+    def _on_animation_value_changed(self, value):
+        self.progress = float(value)
+
+        view = self.parent()
+
+        if view is not None:
+            view.viewport().update()
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Leave:
+            self.animate_to(-1)
+
+        return super().eventFilter(obj, event)
+
+    @staticmethod
+    def _blend_color(start, end, progress):
+        progress = max(0.0, min(1.0, progress))
+
+        return QColor(
+            int(start.red() + (end.red() - start.red()) * progress),
+            int(start.green() + (end.green() - start.green()) * progress),
+            int(start.blue() + (end.blue() - start.blue()) * progress),
+        )
+
+    def paint(self, painter, option, index):
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)
+
+        selected = bool(
+            option.state & QStyle.StateFlag.State_Selected
+        )
+
+        hovered = index.row() == self.active_row
+
+        painter.save()
+
+        if selected:
+            background = QColor("#2563EB")
+            text_color = QColor("#FFFFFF")
+
+        elif hovered:
+            background = self._blend_color(
+                QColor("#FFFFFF"),
+                QColor("#DBEAFE"),
+                self.progress,
+            )
+            text_color = QColor("#172033")
+
+        else:
+            background = QColor("#FFFFFF")
+            text_color = QColor("#172033")
+
+        rect = option.rect.adjusted(2, 2, -2, -2)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing,
+            True,
+        )
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(background)
+        painter.drawRoundedRect(rect, 6, 6)
+
+        option.state &= ~QStyle.StateFlag.State_Selected
+        option.state &= ~QStyle.StateFlag.State_MouseOver
+        option.backgroundBrush = Qt.BrushStyle.NoBrush
+
+        option.palette.setColor(
+            option.palette.ColorRole.Text,
+            text_color,
+        )
+        option.palette.setColor(
+            option.palette.ColorRole.HighlightedText,
+            text_color,
+        )
+
+        painter.restore()
+
+        super().paint(painter, option, index)
 
 
 class QuantityStepperWidget(QWidget):
@@ -50,7 +184,10 @@ class QuantityStepperWidget(QWidget):
         self._current_qty = float(quantity)
         self._committed_text = self._format_qty(self._current_qty)
 
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True,
+        )
         self.setStyleSheet("background: transparent;")
 
         layout = QHBoxLayout(self)
@@ -62,17 +199,28 @@ class QuantityStepperWidget(QWidget):
         self.minus_btn.setToolTip("Decrease quantity")
         self.minus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.minus_btn.setFixedSize(24, 26)
-        self.minus_btn.clicked.connect(lambda: self.step_requested.emit(-1.0))
+        self.minus_btn.clicked.connect(
+            lambda: self.step_requested.emit(-1.0)
+        )
 
         self.qty_edit = QLineEdit(self._committed_text)
         self.qty_edit.setObjectName("cartQtyInput")
         self.qty_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.qty_edit.setToolTip("Type a quantity and press Enter to update")
+        self.qty_edit.setToolTip(
+            "Type a quantity and press Enter to update"
+        )
         self.qty_edit.setFixedHeight(26)
         self.qty_edit.setMinimumWidth(36)
 
-        validator = QDoubleValidator(0.001, 100000.0, 3, self.qty_edit)
-        validator.setNotation(QDoubleValidator.Notation.StandardNotation)
+        validator = QDoubleValidator(
+            0.001,
+            100000.0,
+            3,
+            self.qty_edit,
+        )
+        validator.setNotation(
+            QDoubleValidator.Notation.StandardNotation
+        )
         self.qty_edit.setValidator(validator)
 
         self.qty_edit.returnPressed.connect(self._emit_if_changed)
@@ -84,7 +232,9 @@ class QuantityStepperWidget(QWidget):
         self.plus_btn.setToolTip("Increase quantity")
         self.plus_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.plus_btn.setFixedSize(24, 26)
-        self.plus_btn.clicked.connect(lambda: self.step_requested.emit(1.0))
+        self.plus_btn.clicked.connect(
+            lambda: self.step_requested.emit(1.0)
+        )
 
         layout.addWidget(self.minus_btn)
         layout.addWidget(self.qty_edit, 1)
@@ -106,7 +256,9 @@ class QuantityStepperWidget(QWidget):
             self.qty_edit.setText(self._committed_text)
             self.qty_edit.blockSignals(False)
 
-        self.minus_btn.setEnabled(enabled and self._current_qty > 1.0)
+        self.minus_btn.setEnabled(
+            enabled and self._current_qty > 1.0
+        )
         self.plus_btn.setEnabled(enabled)
         self.qty_edit.setEnabled(enabled)
 
@@ -120,7 +272,10 @@ class QuantityStepperWidget(QWidget):
             self.layout().setSpacing(spacing)
 
     def eventFilter(self, obj, event):
-        if obj is self.qty_edit and event.type() == event.Type.KeyPress:
+        if (
+            obj is self.qty_edit
+            and event.type() == QEvent.Type.KeyPress
+        ):
             if event.key() == Qt.Key.Key_Escape:
                 self.qty_edit.setText(self._committed_text)
                 self.qty_edit.clearFocus()
@@ -223,8 +378,12 @@ class CheckoutDialog(QDialog):
         form = QFormLayout()
         form.setSpacing(12)
 
-        self.method_combo = QComboBox()
+        self.method_combo = AnimatedComboBox()
         self.method_combo.addItems(PAYMENT_METHODS)
+        self.method_combo.setMinimumWidth(180)
+        self.method_combo.setToolTip(
+            "Select the customer's payment method."
+        )
 
         currency = settings_store.currency_symbol
 
@@ -234,7 +393,9 @@ class CheckoutDialog(QDialog):
 
         self.tendered_label = QLabel(f"Cash Tendered ({currency})")
         self.tendered_input = QLineEdit()
-        self.tendered_input.setPlaceholderText("Optional: e.g. 1000.00")
+        self.tendered_input.setPlaceholderText(
+            "Optional: e.g. 1000.00"
+        )
 
         self.reference_label = QLabel("Transaction Reference")
         self.reference_input = QLineEdit()
@@ -263,7 +424,8 @@ class CheckoutDialog(QDialog):
                 btn = QPushButton(f"{denom:,}")
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.clicked.connect(
-                    lambda _checked=False, d=denom: self._set_tendered(d)
+                    lambda _checked=False, d=denom:
+                    self._set_tendered(d)
                 )
                 quick_cash_layout.addWidget(btn)
 
@@ -300,7 +462,9 @@ class CheckoutDialog(QDialog):
             | QDialogButtonBox.StandardButton.Cancel
         )
 
-        self.pay_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
+        self.pay_button = buttons.button(
+            QDialogButtonBox.StandardButton.Ok
+        )
         self.pay_button.setObjectName("successButton")
         self.pay_button.setMinimumHeight(40)
         self.pay_button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -315,8 +479,12 @@ class CheckoutDialog(QDialog):
         self.method_combo.currentTextChanged.connect(
             self._on_method_changed
         )
-        self.amount_input.textChanged.connect(self._update_payment_state)
-        self.tendered_input.textChanged.connect(self._update_payment_state)
+        self.amount_input.textChanged.connect(
+            self._update_payment_state
+        )
+        self.tendered_input.textChanged.connect(
+            self._update_payment_state
+        )
 
         self._on_method_changed(self.method_combo.currentText())
         self._update_payment_state()
@@ -374,11 +542,17 @@ class CheckoutDialog(QDialog):
             self.pay_button.setText("Record Partial Payment")
 
         if self.method_combo.currentText() == "CASH":
-            tendered = self._parse_amount(self.tendered_input.text())
+            tendered = self._parse_amount(
+                self.tendered_input.text()
+            )
 
             if tendered is not None and tendered >= applied:
-                change = (tendered - applied).quantize(Decimal("0.01"))
-                self.change_value_label.setText(format_currency(change))
+                change = (tendered - applied).quantize(
+                    Decimal("0.01")
+                )
+                self.change_value_label.setText(
+                    format_currency(change)
+                )
                 self.change_value_label.setStyleSheet("")
 
             elif tendered is not None and tendered < applied:
@@ -492,7 +666,6 @@ class POSPage(QWidget):
         self.build_interface()
         self.setup_shortcuts()
 
-        # POS opens in an idle state. No database sale is created here.
         self.set_sale_status("NO ACTIVE SALE", "idle")
         self.update_sale_controls()
         self.focus_search()
@@ -899,6 +1072,31 @@ class POSPage(QWidget):
         self.product_results.setFocusPolicy(
             Qt.FocusPolicy.NoFocus
         )
+
+        # Animated product-result row highlighting.
+        self.product_results.setMouseTracking(True)
+        self.product_results.viewport().setMouseTracking(True)
+        self.product_results.setSelectionBehavior(
+            self.product_results.SelectionBehavior.SelectRows
+        )
+        self.product_results.setSelectionMode(
+            self.product_results.SelectionMode.SingleSelection
+        )
+
+        self.product_delegate = AnimatedProductDelegate(
+            self.product_results
+        )
+        self.product_results.setItemDelegate(
+            self.product_delegate
+        )
+
+        self.product_results.cellEntered.connect(
+            self.product_delegate.animate_to
+        )
+        self.product_results.viewport().installEventFilter(
+            self.product_delegate
+        )
+
         self.product_results.cellClicked.connect(
             self.add_product_from_row
         )
@@ -1099,7 +1297,6 @@ class POSPage(QWidget):
             and not self.processing_checkout
         )
 
-        # Searching must be possible before the first product is selected.
         self.search_button.setEnabled(
             not self.processing_product
             and not self.processing_checkout
@@ -1144,7 +1341,6 @@ class POSPage(QWidget):
         """
         Prepare an empty POS screen locally.
 
-        This method deliberately does not call the backend.
         A database sale is created only when the first product is selected.
         """
         if self.sale_id is not None or self.starting_sale:
@@ -1202,8 +1398,11 @@ class POSPage(QWidget):
     def search_product(self, show_feedback=True):
         query = self.search_input.text().strip()
 
-        # Do not require sale_id here. Product search happens before a sale.
-        if not query or self.processing_product or self.processing_checkout:
+        if (
+            not query
+            or self.processing_product
+            or self.processing_checkout
+        ):
             return
 
         generation = self._search_guard.next()
@@ -1414,8 +1613,6 @@ class POSPage(QWidget):
             )
             return
 
-        # FIRST PRODUCT:
-        # Create the sale and add the first item in one backend request.
         if self.sale_id is None:
             self.processing_product = True
             self.update_sale_controls()
@@ -1462,8 +1659,6 @@ class POSPage(QWidget):
 
             return
 
-        # SUBSEQUENT PRODUCTS:
-        # Use the existing sale-item endpoint.
         self._mutate_cart(
             api_client.post,
             endpoints.pos_sale_items(self.sale_id),
@@ -1958,8 +2153,6 @@ class POSPage(QWidget):
                 change_due=change_due,
             )
 
-            # This now resets only the local POS screen.
-            # It does not create another empty database sale.
             self.start_new_sale()
 
         api_client.post(

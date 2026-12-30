@@ -5,7 +5,6 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -27,6 +26,7 @@ from formatters import active_status, extract_results, format_currency, format_q
 from notifications import Notification
 from settings_store import settings_store
 from ui_widgets import (
+    AnimatedComboBox,
     DebouncedSearchBar,
     EmptyStateOverlay,
     FormDialog,
@@ -283,9 +283,18 @@ class ProductForm(FormDialog):
             self._on_barcode_return
         )
 
-        self.category_input = QComboBox()
-        self.supplier_input = QComboBox()
+        # Shared animated category dropdown
+        self.category_input = AnimatedComboBox()
+        self.category_input.setToolTip(
+            "Select the product category."
+        )
+
+        # Shared animated supplier dropdown
+        self.supplier_input = AnimatedComboBox()
         self.supplier_input.addItem("No Supplier", None)
+        self.supplier_input.setToolTip(
+            "Select the product supplier, if applicable."
+        )
 
         self.purchase_price = self._create_spinbox(
             2, prefix=currency_prefix
@@ -300,9 +309,14 @@ class ProductForm(FormDialog):
             3, value=5.0
         )
 
-        self.unit_input = QComboBox()
+        # Shared animated unit dropdown.
+        # Editable mode is retained for custom units.
+        self.unit_input = AnimatedComboBox()
         self.unit_input.setEditable(True)
         self.unit_input.addItems(UNITS)
+        self.unit_input.setToolTip(
+            "Select a standard unit or enter a custom unit."
+        )
 
         self.active_input = QCheckBox("Product is active")
         self.active_input.setChecked(True)
@@ -757,10 +771,8 @@ class ProductsPage(QWidget):
 
         header = self.table.horizontalHeader()
 
-        # Header alignment
         header.setDefaultAlignment(LEFT_ALIGN)
 
-        # Header colour: same as Inventory
         header.setStyleSheet("""
             QHeaderView::section {
                 background-color: #14243D;
@@ -778,25 +790,21 @@ class ProductsPage(QWidget):
             }
         """)
 
-        # Consistent column sizing
         header.setSectionResizeMode(
             QHeaderView.ResizeMode.Interactive
         )
 
-        # Image column
         header.setSectionResizeMode(
             0,
             QHeaderView.ResizeMode.Fixed,
         )
         self.table.setColumnWidth(0, 75)
 
-        # Product name gets the remaining available space
         header.setSectionResizeMode(
             1,
             QHeaderView.ResizeMode.Stretch,
         )
 
-        # Remaining columns fit their contents
         for column in range(2, 10):
             header.setSectionResizeMode(
                 column,
@@ -806,7 +814,6 @@ class ProductsPage(QWidget):
         header.setMinimumSectionSize(65)
         header.setStretchLastSection(False)
 
-        # Table presentation
         self.table.setWordWrap(False)
 
         self.table.setHorizontalScrollMode(
@@ -819,7 +826,6 @@ class ProductsPage(QWidget):
 
         self.table.setAlternatingRowColors(True)
 
-        # Consistent row and cell alignment
         self.table.setStyleSheet("""
             QTableWidget {
                 background-color: #FFFFFF;

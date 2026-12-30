@@ -2,10 +2,17 @@
 import math
 
 from PySide6.QtCore import QDate, Qt, Signal
-from PySide6.QtGui import QFont, QTextDocument
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QIcon,
+    QPainter,
+    QPen,
+    QPixmap,
+    QTextDocument,
+)
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
-    QComboBox,
     QDateEdit,
     QDialog,
     QFrame,
@@ -19,11 +26,17 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QVBoxLayout,
     QWidget,
+    QSizePolicy,
 )
 
 import endpoints
 from api_client import APIError, api_client
-from async_helpers import BatchTracker, BusyLock, RequestGuard, handle_api_error
+from async_helpers import (
+    BatchTracker,
+    BusyLock,
+    RequestGuard,
+    handle_api_error,
+)
 from formatters import (
     extract_results,
     format_currency,
@@ -33,6 +46,7 @@ from formatters import (
 from notifications import Notification
 from settings_store import settings_store
 from ui_widgets import (
+    AnimatedComboBox,
     DebouncedSearchBar,
     EmptyStateOverlay,
     create_stat_card,
@@ -68,6 +82,206 @@ STATUS_LABELS = {
     "VOID": ("Voided", "#DC2626"),
 }
 
+
+# ============================================================
+# DROPDOWN ICONS
+# ============================================================
+
+def create_filter_icon(icon_type):
+    """Generate a clean blue icon for the right side of a dropdown."""
+
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    pen = QPen(QColor("#2563EB"))
+    pen.setWidthF(1.8)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+
+    if icon_type == "payment":
+        painter.drawRoundedRect(2.5, 5, 19, 14, 3, 3)
+        painter.drawLine(4, 10, 20, 10)
+        painter.drawLine(5, 15, 10, 15)
+
+    elif icon_type == "status":
+        painter.drawEllipse(3, 3, 18, 18)
+        painter.drawLine(7.5, 12, 10.5, 15)
+        painter.drawLine(10.5, 15, 16.5, 8.5)
+
+    painter.end()
+
+    return QIcon(pixmap)
+
+
+# ============================================================
+# CALENDAR DATE EDIT
+# ============================================================
+
+class CalendarIconDateEdit(QDateEdit):
+    """Modern date editor with a custom calendar icon on the right."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setCalendarPopup(True)
+        self.setDisplayFormat("dd MMM yyyy")
+        self.setMinimumHeight(38)
+        self.setMinimumWidth(135)
+
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.setStyleSheet("""
+            QDateEdit {
+                background-color: #F8FAFC;
+                color: #172033;
+                border: 1px solid #CBD5E1;
+                border-radius: 7px;
+                padding: 7px 36px 7px 9px;
+                font-size: 12px;
+                font-weight: 500;
+                min-height: 20px;
+                selection-background-color: #DBEAFE;
+                selection-color: #172033;
+            }
+
+            QDateEdit:hover {
+                border: 1px solid #93C5FD;
+                background-color: #FFFFFF;
+            }
+
+            QDateEdit:focus {
+                border: 1px solid #2563EB;
+                background-color: #FFFFFF;
+            }
+
+            QDateEdit::drop-down {
+                subcontrol-origin: padding;
+                subcontrol-position: right center;
+                width: 31px;
+                border-left: 1px solid #E2E8F0;
+                background-color: #F1F5F9;
+                border-top-right-radius: 6px;
+                border-bottom-right-radius: 6px;
+            }
+
+            QDateEdit::drop-down:hover {
+                background-color: #DBEAFE;
+            }
+
+            QDateEdit::down-arrow {
+                image: none;
+                width: 0px;
+                height: 0px;
+            }
+        """)
+
+        self.calendarWidget().setStyleSheet("""
+            QWidget {
+                background-color: #FFFFFF;
+                color: #172033;
+            }
+
+            QToolButton {
+                background-color: #14243D;
+                color: #FFFFFF;
+                border-radius: 4px;
+                padding: 5px;
+                font-weight: 600;
+            }
+
+            QToolButton:hover {
+                background-color: #1E3A5F;
+            }
+
+            QCalendarWidget QAbstractItemView {
+                background-color: #FFFFFF;
+                color: #172033;
+                selection-background-color: #2563EB;
+                selection-color: #FFFFFF;
+                outline: none;
+            }
+
+            QCalendarWidget QAbstractItemView:disabled {
+                color: #CBD5E1;
+            }
+        """)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        icon_size = 17
+        icon_x = self.width() - 23
+        icon_y = (self.height() - icon_size) / 2
+
+        painter.setPen(
+            QPen(
+                QColor("#2563EB"),
+                1.6,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        painter.drawRoundedRect(
+            int(icon_x - 7),
+            int(icon_y),
+            17,
+            16,
+            2,
+            2,
+        )
+
+        painter.drawLine(
+            int(icon_x - 7),
+            int(icon_y + 5),
+            int(icon_x + 10),
+            int(icon_y + 5),
+        )
+
+        painter.drawLine(
+            int(icon_x - 3),
+            int(icon_y - 2),
+            int(icon_x - 3),
+            int(icon_y + 3),
+        )
+
+        painter.drawLine(
+            int(icon_x + 5),
+            int(icon_y - 2),
+            int(icon_x + 5),
+            int(icon_y + 3),
+        )
+
+        painter.setBrush(QColor("#2563EB"))
+        painter.setPen(Qt.PenStyle.NoPen)
+
+        for x in (icon_x - 3, icon_x + 2):
+            for y in (icon_y + 8, icon_y + 12):
+                painter.drawEllipse(int(x), int(y), 2, 2)
+
+        painter.end()
+
+
+# ============================================================
+# TABLE CONFIGURATION
+# ============================================================
 
 def configure_payments_table(table, widths=None, stretch_column=None):
     """Shared professional table appearance."""
@@ -137,6 +351,10 @@ def configure_payments_table(table, widths=None, stretch_column=None):
         }
     """)
 
+
+# ============================================================
+# TABLE PAGINATION
+# ============================================================
 
 class _TablePaginationBar(QFrame):
     """DRF-compatible pagination footer."""
@@ -287,6 +505,10 @@ class _TablePaginationBar(QFrame):
         if self.current_page < self.total_pages:
             self.page_changed.emit(self.current_page + 1)
 
+
+# ============================================================
+# SALE DETAILS AND RECEIPT DIALOG
+# ============================================================
 
 class SaleDetailDialog(QDialog):
     """Sale details, payment breakdown, receipt printing and voiding."""
@@ -877,6 +1099,10 @@ class SaleDetailDialog(QDialog):
         doc.print_(printer)
 
 
+# ============================================================
+# PAYMENTS PAGE
+# ============================================================
+
 class PaymentsPage(QWidget):
 
     def __init__(
@@ -993,18 +1219,14 @@ class PaymentsPage(QWidget):
             method_filter,
         ) in enumerate(cards):
 
-            on_click = (
-                lambda m=method_filter: self._filter_by_method(m)
-                if method_filter is not None
-                else lambda: self._filter_by_method("")
-            )
-
             card, value_label = create_stat_card(
                 title=heading,
                 value=initial,
                 accent_color=accent,
                 clickable=True,
-                on_click=on_click,
+                on_click=lambda m=method_filter: self._filter_by_method(
+                    m or ""
+                ),
             )
 
             card.setAttribute(
@@ -1075,44 +1297,36 @@ class PaymentsPage(QWidget):
             "  background: transparent;"
             "  border: none;"
             "}"
-            "QComboBox, QDateEdit {"
+            "QDateEdit {"
             "  background-color: #F8FAFC;"
             "  color: #172033;"
             "  border: 1px solid #CBD5E1;"
             "  border-radius: 7px;"
-            "  padding: 7px 9px;"
+            "  padding: 7px 36px 7px 9px;"
             "  font-size: 12px;"
             "  min-height: 20px;"
             "}"
-            "QComboBox:hover, QDateEdit:hover {"
+            "QDateEdit:hover {"
             "  border: 1px solid #93C5FD;"
             "  background-color: #FFFFFF;"
             "}"
-            "QComboBox:focus, QDateEdit:focus {"
+            "QDateEdit:focus {"
             "  border: 1px solid #2563EB;"
             "  background-color: #FFFFFF;"
             "}"
-            "QComboBox::drop-down, QDateEdit::drop-down {"
+            "QDateEdit::drop-down {"
             "  subcontrol-origin: padding;"
             "  subcontrol-position: right center;"
-            "  width: 26px;"
+            "  width: 31px;"
             "  border-left: 1px solid #E2E8F0;"
-            "}"
-            "QComboBox QAbstractItemView {"
-            "  background-color: #FFFFFF;"
-            "  color: #172033;"
-            "  border: 1px solid #CBD5E1;"
-            "  selection-background-color: #DBEAFE;"
-            "  selection-color: #14243D;"
-            "  padding: 4px;"
             "}"
             "QPushButton#todayFilterButton {"
             "  background-color: #EFF6FF;"
             "  color: #1D4ED8;"
             "  border: 1px solid #BFDBFE;"
             "  border-radius: 7px;"
-            "  padding: 7px 14px;"
-            "  font-size: 12px;"
+            "  padding: 5px 9px;"
+            "  font-size: 11px;"
             "  font-weight: 600;"
             "}"
             "QPushButton#todayFilterButton:hover {"
@@ -1127,8 +1341,8 @@ class PaymentsPage(QWidget):
             "  color: #FFFFFF;"
             "  border: 1px solid #14243D;"
             "  border-radius: 7px;"
-            "  padding: 7px 14px;"
-            "  font-size: 12px;"
+            "  padding: 5px 9px;"
+            "  font-size: 11px;"
             "  font-weight: 600;"
             "}"
             "QPushButton#receiptButton:hover {"
@@ -1143,8 +1357,13 @@ class PaymentsPage(QWidget):
     def _create_filter_field(self, title, widget, width=None):
         container = QWidget()
 
+        container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+
         if width:
-            container.setFixedWidth(width)
+            container.setMinimumWidth(width)
 
         field_layout = QVBoxLayout(container)
         field_layout.setContentsMargins(0, 0, 0, 0)
@@ -1154,6 +1373,10 @@ class PaymentsPage(QWidget):
         label.setObjectName("filterFieldLabel")
 
         widget.setMinimumHeight(38)
+        widget.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
 
         field_layout.addWidget(label)
         field_layout.addWidget(widget)
@@ -1161,145 +1384,79 @@ class PaymentsPage(QWidget):
         return container
 
     def _create_date_edit(self, default_date):
-        edit = QDateEdit()
-        edit.setCalendarPopup(True)
-        edit.setDisplayFormat("dd MMM yyyy")
+        edit = CalendarIconDateEdit()
         edit.setDate(default_date)
-        edit.setMinimumHeight(38)
-        edit.setMinimumWidth(142)
-
-        edit.setStyleSheet("""
-            QDateEdit {
-                background-color: #F8FAFC;
-                color: #172033;
-                border: 1px solid #CBD5E1;
-                border-radius: 7px;
-                padding: 7px 9px;
-                font-size: 12px;
-                font-weight: 500;
-            }
-            QDateEdit:hover {
-                border: 1px solid #93C5FD;
-                background-color: #FFFFFF;
-            }
-            QDateEdit:focus {
-                border: 1px solid #2563EB;
-                background-color: #FFFFFF;
-            }
-            QDateEdit::drop-down {
-                subcontrol-origin: padding;
-                subcontrol-position: right center;
-                width: 26px;
-                border-left: 1px solid #E2E8F0;
-            }
-        """)
-
-        edit.calendarWidget().setStyleSheet("""
-            QWidget {
-                background-color: #FFFFFF;
-                color: #172033;
-            }
-            QToolButton {
-                background-color: #14243D;
-                color: #FFFFFF;
-                border-radius: 4px;
-                padding: 5px;
-                font-weight: 600;
-            }
-            QToolButton:hover {
-                background-color: #1E3A5F;
-            }
-            QCalendarWidget QAbstractItemView {
-                background-color: #FFFFFF;
-                color: #172033;
-                selection-background-color: #2563EB;
-                selection-color: #FFFFFF;
-                outline: none;
-            }
-        """)
-
         return edit
-
-    def _style_combo(self, combo):
-        combo.setMinimumHeight(38)
-
-        combo.setStyleSheet("""
-            QComboBox {
-                background-color: #F8FAFC;
-                color: #172033;
-                border: 1px solid #CBD5E1;
-                border-radius: 7px;
-                padding: 7px 9px;
-                font-size: 12px;
-                font-weight: 500;
-            }
-            QComboBox:hover {
-                border: 1px solid #93C5FD;
-                background-color: #FFFFFF;
-            }
-            QComboBox:focus {
-                border: 1px solid #2563EB;
-                background-color: #FFFFFF;
-            }
-            QComboBox::drop-down {
-                subcontrol-origin: padding;
-                subcontrol-position: right center;
-                width: 26px;
-                border-left: 1px solid #E2E8F0;
-            }
-            QComboBox QAbstractItemView {
-                background-color: #FFFFFF;
-                color: #172033;
-                border: 1px solid #CBD5E1;
-                selection-background-color: #DBEAFE;
-                selection-color: #14243D;
-                padding: 4px;
-            }
-        """)
 
     def _style_filter_button(self, button, object_name):
         button.setObjectName(object_name)
-        button.setMinimumHeight(38)
+        button.setFixedHeight(38)
         button.setCursor(
             Qt.CursorShape.PointingHandCursor
         )
+
+    # --------------------------------------------------------
+    # RESPONSIVE FILTER LAYOUT
+    # --------------------------------------------------------
+
+    def _create_filter_search_row(self, layout, search_widget):
+        search_widget.setMinimumHeight(38)
+        search_widget.setMinimumWidth(180)
+        search_widget.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+
+        layout.addWidget(search_widget, 0, 0, 1, 5)
+
+        layout.setColumnStretch(0, 3)
+        layout.setColumnStretch(1, 2)
+        layout.setColumnStretch(2, 2)
+        layout.setColumnStretch(3, 0)
+        layout.setColumnStretch(4, 0)
+
+    # --------------------------------------------------------
+    # PAYMENTS LEDGER TAB
+    # --------------------------------------------------------
 
     def _create_payments_tab(self):
         widget = QWidget()
 
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(10)
 
         filter_card = QFrame()
         self._style_card(filter_card, "paymentsFilterCard")
 
-        bar = QHBoxLayout(filter_card)
-        bar.setContentsMargins(12, 10, 12, 10)
-        bar.setSpacing(10)
+        bar = QGridLayout(filter_card)
+        bar.setContentsMargins(14, 12, 14, 12)
+        bar.setHorizontalSpacing(10)
+        bar.setVerticalSpacing(9)
 
         self.pay_search = DebouncedSearchBar(
             placeholder="Search receipt ref, M-PESA/card code, or cashier...",
             delay_ms=300,
         )
 
-        self.pay_search.setMinimumHeight(38)
         self.pay_search.search_triggered.connect(
             self._on_payments_filter_changed
         )
 
-        self.pay_method_combo = QComboBox()
+        self.pay_method_combo = AnimatedComboBox()
         self.pay_method_combo.addItem("All Methods", "")
         self.pay_method_combo.addItem("Cash", "CASH")
         self.pay_method_combo.addItem("M-PESA", "MPESA")
         self.pay_method_combo.addItem("Card", "CARD")
 
-        self._style_combo(self.pay_method_combo)
+        self.pay_method_combo.set_right_icon(
+            create_filter_icon("payment")
+        )
 
         self.pay_method_combo.currentIndexChanged.connect(
             self._on_payments_filter_changed
         )
 
-        # IMPORTANT: Payments Ledger defaults to TODAY.
         today = QDate.currentDate()
 
         self.pay_from_date = self._create_date_edit(today)
@@ -1317,6 +1474,7 @@ class PaymentsPage(QWidget):
             self.btn_pay_today,
             "todayFilterButton",
         )
+        self.btn_pay_today.setMinimumWidth(76)
         self.btn_pay_today.clicked.connect(
             self._set_payments_today
         )
@@ -1326,38 +1484,53 @@ class PaymentsPage(QWidget):
             self.btn_pay_view,
             "receiptButton",
         )
+        self.btn_pay_view.setMinimumWidth(112)
         self.btn_pay_view.clicked.connect(
             self._view_selected_payment_sale
         )
 
-        bar.addWidget(self.pay_search, 1)
+        self._create_filter_search_row(
+            bar,
+            self.pay_search,
+        )
 
         bar.addWidget(
             self._create_filter_field(
                 "Method",
                 self.pay_method_combo,
-                125,
-            )
+                130,
+            ),
+            1, 0,
         )
 
         bar.addWidget(
             self._create_filter_field(
                 "From",
                 self.pay_from_date,
-                150,
-            )
+                135,
+            ),
+            1, 1,
         )
 
         bar.addWidget(
             self._create_filter_field(
                 "To",
                 self.pay_to_date,
-                150,
-            )
+                135,
+            ),
+            1, 2,
         )
 
-        bar.addWidget(self.btn_pay_today)
-        bar.addWidget(self.btn_pay_view)
+        bar.addWidget(self.btn_pay_today, 1, 3)
+        bar.addWidget(self.btn_pay_view, 1, 4)
+
+        bar.setColumnStretch(0, 2)
+        bar.setColumnStretch(1, 2)
+        bar.setColumnStretch(2, 2)
+        bar.setColumnStretch(3, 0)
+        bar.setColumnStretch(4, 0)
+
+        self.payments_filter_card = filter_card
 
         layout.addWidget(filter_card)
 
@@ -1407,42 +1580,48 @@ class PaymentsPage(QWidget):
 
         return widget
 
+    # --------------------------------------------------------
+    # SALES HISTORY TAB
+    # --------------------------------------------------------
+
     def _create_sales_tab(self):
         widget = QWidget()
 
         layout = QVBoxLayout(widget)
+        layout.setContentsMargins(0, 4, 0, 0)
         layout.setSpacing(10)
 
         filter_card = QFrame()
         self._style_card(filter_card, "salesFilterCard")
 
-        bar = QHBoxLayout(filter_card)
-        bar.setContentsMargins(12, 10, 12, 10)
-        bar.setSpacing(10)
+        bar = QGridLayout(filter_card)
+        bar.setContentsMargins(14, 12, 14, 12)
+        bar.setHorizontalSpacing(10)
+        bar.setVerticalSpacing(9)
 
         self.sales_search = DebouncedSearchBar(
             placeholder="Search sale reference, cashier, or payment code...",
             delay_ms=300,
         )
 
-        self.sales_search.setMinimumHeight(38)
         self.sales_search.search_triggered.connect(
             self._on_sales_filter_changed
         )
 
-        self.sales_status_combo = QComboBox()
+        self.sales_status_combo = AnimatedComboBox()
         self.sales_status_combo.addItem("All Statuses", "")
         self.sales_status_combo.addItem("Completed", "COMPLETED")
         self.sales_status_combo.addItem("Open", "OPEN")
         self.sales_status_combo.addItem("Voided", "VOID")
 
-        self._style_combo(self.sales_status_combo)
+        self.sales_status_combo.set_right_icon(
+            create_filter_icon("status")
+        )
 
         self.sales_status_combo.currentIndexChanged.connect(
             self._on_sales_filter_changed
         )
 
-        # IMPORTANT: Sales History also defaults to TODAY.
         today = QDate.currentDate()
 
         self.sales_from_date = self._create_date_edit(today)
@@ -1460,37 +1639,52 @@ class PaymentsPage(QWidget):
             self.btn_sales_view,
             "receiptButton",
         )
+        self.btn_sales_view.setMinimumWidth(112)
         self.btn_sales_view.clicked.connect(
             self._view_selected_sale
         )
 
-        bar.addWidget(self.sales_search, 1)
+        self._create_filter_search_row(
+            bar,
+            self.sales_search,
+        )
 
         bar.addWidget(
             self._create_filter_field(
                 "Status",
                 self.sales_status_combo,
                 135,
-            )
+            ),
+            1, 0,
         )
 
         bar.addWidget(
             self._create_filter_field(
                 "From",
                 self.sales_from_date,
-                150,
-            )
+                135,
+            ),
+            1, 1,
         )
 
         bar.addWidget(
             self._create_filter_field(
                 "To",
                 self.sales_to_date,
-                150,
-            )
+                135,
+            ),
+            1, 2,
         )
 
-        bar.addWidget(self.btn_sales_view)
+        bar.addWidget(self.btn_sales_view, 1, 4)
+
+        bar.setColumnStretch(0, 2)
+        bar.setColumnStretch(1, 2)
+        bar.setColumnStretch(2, 2)
+        bar.setColumnStretch(3, 0)
+        bar.setColumnStretch(4, 0)
+
+        self.sales_filter_card = filter_card
 
         layout.addWidget(filter_card)
 
@@ -1543,6 +1737,10 @@ class PaymentsPage(QWidget):
 
         return widget
 
+    # --------------------------------------------------------
+    # FILTERS AND PAGE EVENTS
+    # --------------------------------------------------------
+
     def _filter_by_method(self, method_code):
         self.tabs.setCurrentIndex(0)
 
@@ -1584,6 +1782,10 @@ class PaymentsPage(QWidget):
 
     def refresh_data(self):
         self.load_all()
+
+    # --------------------------------------------------------
+    # DATA LOADING
+    # --------------------------------------------------------
 
     def load_all(self):
         self._batch.reset()
@@ -1709,10 +1911,9 @@ class PaymentsPage(QWidget):
                     align=LEFT_ALIGN,
                     color=method_color,
                 ),
-                # Amount column: LEFT aligned to match its heading.
                 make_table_item(
                     format_currency(payment.get("amount", 0)),
-                    align=LEFT_ALIGN,
+                    align=RIGHT_ALIGN,
                 ),
                 make_table_item(
                     payment.get("cashier") or "-",
@@ -1732,7 +1933,7 @@ class PaymentsPage(QWidget):
                 LEFT_ALIGN,
                 LEFT_ALIGN,
                 LEFT_ALIGN,
-                LEFT_ALIGN,
+                RIGHT_ALIGN,
                 LEFT_ALIGN,
                 LEFT_ALIGN,
             ],
@@ -1913,6 +2114,10 @@ class PaymentsPage(QWidget):
             len(self.sales),
         )
 
+    # --------------------------------------------------------
+    # ERROR HANDLING
+    # --------------------------------------------------------
+
     def _on_guarded_error(
         self,
         guard,
@@ -1931,6 +2136,10 @@ class PaymentsPage(QWidget):
             prefix=prefix,
             is_batch=is_batch,
         )
+
+    # --------------------------------------------------------
+    # RECEIPT VIEWING
+    # --------------------------------------------------------
 
     def _open_sale_dialog(self, sale_id):
         dialog = SaleDetailDialog(

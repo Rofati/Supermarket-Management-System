@@ -1,8 +1,8 @@
+
 import math
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
@@ -31,6 +31,7 @@ from formatters import (
 )
 from notifications import Notification
 from ui_widgets import (
+    AnimatedComboBox,
     DebouncedSearchBar,
     EmptyStateOverlay,
     create_stat_card,
@@ -349,7 +350,7 @@ class InventoryPage(QWidget):
                 button_text="Record Stock Return",
                 button_style="primaryButton",
                 ref_placeholder="Original sale or return reference",
-                notes_placeholder="Enter the reason for the stock return...",
+                notes_placeholder="Enter the reason for this stock return...",
             ),
             "Stock Returns",
         )
@@ -570,13 +571,13 @@ class InventoryPage(QWidget):
         form = QFormLayout()
         form.setSpacing(12)
 
-        product_combo = QComboBox()
+        product_combo = AnimatedComboBox()
         self._product_combos.append(product_combo)
 
         action_combo = None
 
         if action_choices:
-            action_combo = QComboBox()
+            action_combo = AnimatedComboBox()
 
             for label, value in action_choices:
                 action_combo.addItem(label, value)
