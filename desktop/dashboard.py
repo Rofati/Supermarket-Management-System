@@ -122,31 +122,52 @@ class DashboardWindow(QWidget):
         "Settings",
     ]
 
+    
     ROLE_PERMISSIONS = {
-        "admin": set(MENU_ITEMS),
-        "manager": {
-            "Overview",
-            "Point of Sale",
-            "Products",
-            "Inventory",
-            "Purchases",
-            "Suppliers",
-            "Payments",
-            "Expenses",
-            "Reports",
-        },
-        "storekeeper": {
-            "Overview",
-            "Products",
-            "Inventory",
-            "Purchases",
-            "Suppliers",
-        },
-        "cashier": {
-            "Overview",
-            "Point of Sale",
-        },
-    }
+    "admin": set(MENU_ITEMS),
+
+    "manager": {
+        "Overview",
+        "Point of Sale",
+        "Products",
+        "Inventory",
+        "Purchases",
+        "Suppliers",
+        "Payments",
+        "Expenses",
+        "Employees",
+        "Reports",
+    },
+
+    "inventory": {
+        "Overview",
+        "Products",
+        "Inventory",
+        "Purchases",
+        "Suppliers",
+    },
+
+    "storekeeper": {
+        "Overview",
+        "Products",
+        "Inventory",
+        "Purchases",
+        "Suppliers",
+    },
+
+    "cashier": {
+        "Overview",
+        "Point of Sale",
+    },
+
+    "accountant": {
+        "Overview",
+        "Payments",
+        "Expenses",
+        "Reports",
+    },
+}
+
 
     PAGE_REGISTRY = {
         "Point of Sale": (POSPage, "pos_page", None),

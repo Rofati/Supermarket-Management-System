@@ -65,16 +65,20 @@ class Product(models.Model):
     purchase_price = models.DecimalField(
         max_digits=12,
         decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.00"))],
+        validators=[
+            MinValueValidator(Decimal("0.00"))
+        ],
     )
 
     selling_price = models.DecimalField(
         max_digits=12,
         decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.00"))],
+        validators=[
+            MinValueValidator(Decimal("0.00"))
+        ],
     )
 
-    # VAT classification
+    # VAT classification retained for future implementation.
     tax_category = models.CharField(
         max_length=20,
         choices=TAX_CATEGORY_CHOICES,
@@ -91,26 +95,48 @@ class Product(models.Model):
         ],
     )
 
-    # Shelf prices include VAT by default.
-    price_includes_tax = models.BooleanField(default=True)
+    price_includes_tax = models.BooleanField(
+        default=True
+    )
 
     current_stock = models.DecimalField(
         max_digits=12,
         decimal_places=3,
         default=Decimal("0.000"),
+        validators=[
+            MinValueValidator(Decimal("0.000"))
+        ],
     )
 
     reorder_level = models.DecimalField(
         max_digits=12,
         decimal_places=3,
         default=Decimal("5.000"),
+        validators=[
+            MinValueValidator(Decimal("0.000"))
+        ],
     )
 
-    unit = models.CharField(max_length=20, default="pcs")
+    unit = models.CharField(
+        max_length=20,
+        default="pcs",
+    )
 
-    is_active = models.BooleanField(default=True)
+    is_active = models.BooleanField(
+        default=True
+    )
 
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(current_stock__gte=0),
+                name="product_stock_cannot_be_negative",
+            ),
+        ]
 
     def __str__(self):
         return self.name
@@ -146,11 +172,18 @@ class StockMovement(models.Model):
         decimal_places=3,
     )
 
-    reference = models.CharField(max_length=100, blank=True)
+    reference = models.CharField(
+        max_length=100,
+        blank=True,
+    )
 
-    notes = models.TextField(blank=True)
+    notes = models.TextField(
+        blank=True
+    )
 
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(
+        auto_now_add=True
+    )
 
     def __str__(self):
         return f"{self.product.name} - {self.movement_type}"

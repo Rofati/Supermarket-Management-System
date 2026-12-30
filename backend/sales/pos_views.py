@@ -16,6 +16,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from employees.models import Employee
 from inventory.models import Product
 from .models import Payment, Sale
 from .services import (
@@ -29,18 +30,84 @@ from .services import (
 )
 
 
+# ==========================================================
+# EMPLOYEE ROLE PERMISSIONS
+# ==========================================================
+
+def get_user_role(user):
+    if not user or not user.is_authenticated:
+        return None
+
+    if user.is_superuser:
+        return "ADMIN"
+
+    try:
+        employee = user.employee_profile
+    except Employee.DoesNotExist:
+        return None
+
+    if employee.employment_status != "ACTIVE":
+        return None
+
+    return employee.role
+
+
+def _is_manager(user):
+    return get_user_role(user) in ("ADMIN", "MANAGER")
+
+
+def _can_use_pos(user):
+    return get_user_role(user) in (
+        "ADMIN",
+        "MANAGER",
+        "CASHIER",
+    )
+
+
+def _can_view_financial_records(user):
+    return get_user_role(user) in (
+        "ADMIN",
+        "MANAGER",
+        "CASHIER",
+        "ACCOUNTANT",
+    )
+
+
+def _can_view_all_records(user):
+    return get_user_role(user) in (
+        "ADMIN",
+        "MANAGER",
+        "ACCOUNTANT",
+    )
+
+
+def require_roles(request, allowed_roles):
+    role = get_user_role(request.user)
+
+    if role not in allowed_roles:
+        return error_response(
+            "You are not authorized to access this feature.",
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    return None
+
+
+# ==========================================================
+# GENERAL HELPERS
+# ==========================================================
+
 def error_response(message, status_code=status.HTTP_400_BAD_REQUEST):
     if isinstance(message, (list, tuple)):
         message = " ".join(str(item) for item in message)
+
+    if isinstance(message, ValidationError):
+        message = " ".join(message.messages)
 
     return Response(
         {"error": str(message)},
         status=status_code,
     )
-
-
-def _is_manager(user):
-    return bool(user and (user.is_staff or user.is_superuser))
 
 
 def _paginate_queryset(request, queryset, default_size=25, max_size=200):
@@ -162,7 +229,7 @@ def get_owned_sale(sale_id, user, allow_manager=False):
         .prefetch_related("items", "payments")
     )
 
-    if allow_manager and _is_manager(user):
+    if allow_manager and _can_view_all_records(user):
         return get_object_or_404(qs, pk=sale_id)
 
     return get_object_or_404(
@@ -179,6 +246,13 @@ def get_owned_sale(sale_id, user, allow_manager=False):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def product_search(request):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER"),
+    )
+    if denied:
+        return denied
+
     query = request.GET.get("q", "").strip()
 
     products = Product.objects.filter(is_active=True)
@@ -223,6 +297,12 @@ def product_search(request):
 def sales_collection(request):
 
     if request.method == "POST":
+        denied = require_roles(
+            request,
+            ("ADMIN", "MANAGER", "CASHIER"),
+        )
+        if denied:
+            return denied
 
         barcode = str(
             request.data.get("barcode") or ""
@@ -242,10 +322,7 @@ def sales_collection(request):
                 f"SALE-{uuid.uuid4().hex[:12].upper()}"
             )
 
-            # Create sale and add first product atomically.
-            # Invalid products or quantities roll back creation.
             with transaction.atomic():
-
                 sale = create_sale(
                     reference=reference,
                     cashier=request.user,
@@ -274,9 +351,13 @@ def sales_collection(request):
         except Product.DoesNotExist:
             return error_response("Product not found.")
 
-    # IMPORTANT:
-    # Sales History must NEVER include OPEN or VOID sales.
-    # Only successfully completed sales are displayed.
+    # GET: completed sales history.
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+    )
+    if denied:
+        return denied
 
     qs = (
         Sale.objects.filter(status="COMPLETED")
@@ -286,11 +367,10 @@ def sales_collection(request):
     )
 
     # Cashiers see only their own completed sales.
-    # Managers can see completed sales from all cashiers.
-    if not _is_manager(request.user):
+    # Managers, administrators and accountants see all.
+    if not _can_view_all_records(request.user):
         qs = qs.filter(cashier=request.user)
 
-    # Search completed sales.
     query = request.GET.get("q", "").strip()
 
     if query:
@@ -299,9 +379,6 @@ def sales_collection(request):
             | Q(cashier__username__icontains=query)
             | Q(payments__reference__icontains=query)
         ).distinct()
-
-    # Ignore incoming status filters.
-    # This endpoint is exclusively for completed sales.
 
     method = request.GET.get("method", "").strip().upper()
 
@@ -348,6 +425,12 @@ def sales_collection(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def payments_list(request):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+    )
+    if denied:
+        return denied
 
     qs = (
         Payment.objects.select_related(
@@ -357,7 +440,7 @@ def payments_list(request):
         .order_by("-created_at")
     )
 
-    if not _is_manager(request.user):
+    if not _can_view_all_records(request.user):
         qs = qs.filter(
             sale__cashier=request.user
         )
@@ -403,8 +486,7 @@ def payments_list(request):
             created_at__date__lte=date_to
         )
 
-    # Payment Ledger summary excludes void transactions
-    # unless the user explicitly filters for VOID.
+    # Exclude void transactions from totals unless explicitly selected.
     summary_qs = (
         qs if sale_status == "VOID"
         else qs.exclude(sale__status="VOID")
@@ -479,12 +561,31 @@ def payments_list(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def sales_summary(request):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+    )
+    if denied:
+        return denied
 
     today = timezone.localdate()
 
     completed = Sale.objects.filter(
         status="COMPLETED"
     )
+
+    payments = Payment.objects.filter(
+        sale__status="COMPLETED",
+    )
+
+    # Cashiers receive only their own figures.
+    if not _can_view_all_records(request.user):
+        completed = completed.filter(
+            cashier=request.user
+        )
+        payments = payments.filter(
+            sale__cashier=request.user
+        )
 
     today_sales = completed.filter(
         created_at__date=today
@@ -495,8 +596,7 @@ def sales_summary(request):
         count=Count("id"),
     )
 
-    payment_agg = Payment.objects.filter(
-        sale__status="COMPLETED",
+    payment_agg = payments.filter(
         created_at__date=today,
     ).aggregate(
         cash=Sum(
@@ -540,6 +640,12 @@ def sales_summary(request):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def sales_trend(request):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+    )
+    if denied:
+        return denied
 
     try:
         days = max(
@@ -558,12 +664,19 @@ def sales_trend(request):
         days=days - 1
     )
 
-    rows = (
-        Sale.objects.filter(
-            status="COMPLETED",
-            created_at__date__gte=start_date,
-            created_at__date__lte=today,
+    sales = Sale.objects.filter(
+        status="COMPLETED",
+        created_at__date__gte=start_date,
+        created_at__date__lte=today,
+    )
+
+    if not _can_view_all_records(request.user):
+        sales = sales.filter(
+            cashier=request.user
         )
+
+    rows = (
+        sales
         .annotate(
             day=TruncDate("created_at")
         )
@@ -582,7 +695,6 @@ def sales_trend(request):
     series = []
 
     for offset in range(days):
-
         day = start_date + timedelta(
             days=offset
         )
@@ -614,6 +726,12 @@ def sales_trend(request):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def add_sale_item(request, sale_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER"),
+    )
+    if denied:
+        return denied
 
     barcode = request.data.get("barcode")
 
@@ -662,11 +780,15 @@ def add_sale_item(request, sale_id):
 @api_view(["PATCH", "DELETE"])
 @permission_classes([IsAuthenticated])
 def sale_item_detail(request, sale_id, item_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER"),
+    )
+    if denied:
+        return denied
 
     try:
-
         if request.method == "PATCH":
-
             quantity = Decimal(
                 str(request.data.get("quantity", ""))
             )
@@ -679,7 +801,6 @@ def sale_item_detail(request, sale_id, item_id):
             )
 
         elif request.method == "DELETE":
-
             remove_sale_item(
                 sale_id=sale_id,
                 item_id=item_id,
@@ -712,13 +833,18 @@ def sale_item_detail(request, sale_id, item_id):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def record_sale_payment(request, sale_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER"),
+    )
+    if denied:
+        return denied
 
     method = request.data.get("method")
     amount = request.data.get("amount")
     reference = request.data.get("reference", "")
 
     try:
-
         add_payment(
             sale_id=sale_id,
             method=method,
@@ -747,9 +873,14 @@ def record_sale_payment(request, sale_id):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def finish_sale(request, sale_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER"),
+    )
+    if denied:
+        return denied
 
     try:
-
         sale = complete_sale(
             sale_id=sale_id,
             cashier=request.user,
@@ -776,6 +907,12 @@ def finish_sale(request, sale_id):
 @api_view(["POST"])
 @permission_classes([IsAuthenticated])
 def void_sale_view(request, sale_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER"),
+    )
+    if denied:
+        return denied
 
     reason = request.data.get(
         "reason",
@@ -783,7 +920,6 @@ def void_sale_view(request, sale_id):
     )
 
     try:
-
         sale = void_sale(
             sale_id=sale_id,
             user=request.user,
@@ -811,6 +947,12 @@ def void_sale_view(request, sale_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def get_sale(request, sale_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+    )
+    if denied:
+        return denied
 
     sale = get_owned_sale(
         sale_id,
@@ -830,6 +972,12 @@ def get_sale(request, sale_id):
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 def sale_receipt_view(request, sale_id):
+    denied = require_roles(
+        request,
+        ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
+    )
+    if denied:
+        return denied
 
     sale = get_owned_sale(
         sale_id,

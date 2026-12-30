@@ -1,31 +1,70 @@
+
+from collections import defaultdict
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Sum
 
+from employees.models import Employee
 from inventory.models import Product, StockMovement
 from .models import Payment, Sale, SaleItem
 
 
 MONEY_QUANT = Decimal("0.01")
-VALID_PAYMENT_METHODS = {code for code, _label in Payment.PAYMENT_METHODS}
+
+VALID_PAYMENT_METHODS = {
+    code for code, _label in Payment.PAYMENT_METHODS
+}
 
 
 def _money(value):
-    return Decimal(value).quantize(MONEY_QUANT, rounding=ROUND_HALF_UP)
+    return Decimal(value).quantize(
+        MONEY_QUANT,
+        rounding=ROUND_HALF_UP,
+    )
 
 
 def _to_decimal(value, label="Value"):
     if value is None or str(value).strip() == "":
         raise ValidationError(f"{label} is required.")
+
     try:
         return Decimal(str(value))
     except (InvalidOperation, TypeError, ValueError):
         raise ValidationError(f"Invalid {label.lower()}.")
 
 
+def _user_role(user):
+    """
+    Return the business role assigned through the Employee module.
+
+    Django's is_staff flag controls Django admin-site access.
+    It should not independently grant business manager privileges.
+    """
+    if user is None:
+        return None
+
+    if user.is_superuser:
+        return "ADMIN"
+
+    try:
+        return user.employee_profile.role
+    except Employee.DoesNotExist:
+        return None
+
+
+def _is_manager(user):
+    return _user_role(user) in ("ADMIN", "MANAGER")
+
+
 @transaction.atomic
 def create_sale(reference, cashier=None):
+    reference = (reference or "").strip()
+
+    if not reference:
+        raise ValidationError("Sale reference is required.")
+
     if Sale.objects.filter(reference=reference).exists():
         raise ValidationError("Sale reference already exists.")
 
@@ -36,13 +75,22 @@ def create_sale(reference, cashier=None):
 
 
 def get_open_sale(sale_id, cashier=None):
+    """
+    Lock the sale before modifying its cart or payments.
+
+    All operations affecting the same sale must acquire this
+    lock first. This serializes concurrent requests involving
+    the same sale.
+    """
     try:
         sale = Sale.objects.select_for_update().get(pk=sale_id)
     except Sale.DoesNotExist:
         raise ValidationError("Sale not found.")
 
     if cashier is not None and sale.cashier_id != cashier.id:
-        raise ValidationError("You are not authorized to access this sale.")
+        raise ValidationError(
+            "You are not authorized to access this sale."
+        )
 
     if sale.status != "OPEN":
         raise ValidationError("Only open sales can be edited.")
@@ -51,10 +99,11 @@ def get_open_sale(sale_id, cashier=None):
 
 
 def get_total_paid(sale):
-    return sum(
-        (payment.amount for payment in sale.payments.all()),
-        Decimal("0.00"),
-    )
+    total = sale.payments.aggregate(
+        total=Sum("amount")
+    )["total"]
+
+    return total or Decimal("0.00")
 
 
 def validate_payment_balance(sale):
@@ -62,7 +111,7 @@ def validate_payment_balance(sale):
 
     if total_paid > sale.total_amount:
         raise ValidationError(
-            "This change would make recorded payments exceed the sale total. "
+            "Recorded payments exceed the sale total. "
             "Adjust the payments before changing the cart."
         )
 
@@ -84,7 +133,10 @@ def recalculate_sale(sale):
     sale.subtotal = subtotal
     sale.total_amount = _money(subtotal - sale.discount)
 
-    sale.save(update_fields=["subtotal", "total_amount"])
+    sale.save(
+        update_fields=["subtotal", "total_amount"]
+    )
+
     validate_payment_balance(sale)
 
     return sale
@@ -98,7 +150,11 @@ def add_product_to_sale(
     cashier=None,
 ):
     sale = get_open_sale(sale_id, cashier)
+
     barcode = (barcode or "").strip()
+
+    if not barcode:
+        raise ValidationError("Product barcode is required.")
 
     try:
         product = Product.objects.select_for_update().get(
@@ -109,11 +165,19 @@ def add_product_to_sale(
         raise ValidationError("Product barcode not found.")
 
     quantity = _to_decimal(quantity, "Quantity")
-    if quantity <= 0:
-        raise ValidationError("Quantity must be greater than zero.")
 
-    item = sale.items.filter(product=product).first()
-    new_quantity = quantity + item.quantity if item else quantity
+    if quantity <= 0:
+        raise ValidationError(
+            "Quantity must be greater than zero."
+        )
+
+    item = sale.items.filter(
+        product_id=product.id
+    ).first()
+
+    new_quantity = (
+        item.quantity + quantity if item else quantity
+    )
 
     if product.current_stock < new_quantity:
         raise ValidationError(
@@ -123,8 +187,14 @@ def add_product_to_sale(
 
     if item:
         item.quantity = new_quantity
-        item.line_total = _money(item.quantity * item.unit_price)
-        item.save(update_fields=["quantity", "line_total"])
+        item.line_total = _money(
+            item.quantity * item.unit_price
+        )
+
+        item.save(
+            update_fields=["quantity", "line_total"]
+        )
+
     else:
         item = SaleItem.objects.create(
             sale=sale,
@@ -133,10 +203,13 @@ def add_product_to_sale(
             barcode=product.barcode or "",
             quantity=quantity,
             unit_price=product.selling_price,
-            line_total=_money(quantity * product.selling_price),
+            line_total=_money(
+                quantity * product.selling_price
+            ),
         )
 
     recalculate_sale(sale)
+
     return item
 
 
@@ -150,15 +223,25 @@ def update_sale_item(
     sale = get_open_sale(sale_id, cashier)
 
     try:
-        item = sale.items.select_related("product").get(pk=item_id)
+        item = sale.items.get(pk=item_id)
     except SaleItem.DoesNotExist:
         raise ValidationError("Cart item not found.")
 
     quantity = _to_decimal(quantity, "Quantity")
-    if quantity <= 0:
-        raise ValidationError("Quantity must be greater than zero.")
 
-    product = Product.objects.select_for_update().get(pk=item.product_id)
+    if quantity <= 0:
+        raise ValidationError(
+            "Quantity must be greater than zero."
+        )
+
+    try:
+        product = Product.objects.select_for_update().get(
+            pk=item.product_id
+        )
+    except Product.DoesNotExist:
+        raise ValidationError(
+            "The product associated with this cart item no longer exists."
+        )
 
     if product.current_stock < quantity:
         raise ValidationError(
@@ -167,11 +250,16 @@ def update_sale_item(
         )
 
     item.quantity = quantity
-    item.line_total = _money(quantity * item.unit_price)
-    item.save(update_fields=["quantity", "line_total"])
+    item.line_total = _money(
+        quantity * item.unit_price
+    )
 
-    # Any ValidationError raised here rolls back the @transaction.atomic block.
+    item.save(
+        update_fields=["quantity", "line_total"]
+    )
+
     recalculate_sale(sale)
+
     return item
 
 
@@ -190,8 +278,8 @@ def remove_sale_item(
 
     item.delete()
 
-    # Any ValidationError raised here rolls back the deletion automatically.
     recalculate_sale(sale)
+
     return sale
 
 
@@ -203,20 +291,29 @@ def add_payment(
     reference="",
     cashier=None,
 ):
+    # Locking the sale serializes concurrent payment requests.
     sale = get_open_sale(sale_id, cashier)
 
     method = (method or "").strip().upper()
     reference = (reference or "").strip()
-    amount = _money(_to_decimal(amount, "Payment amount"))
+
+    amount = _money(
+        _to_decimal(amount, "Payment amount")
+    )
 
     if amount <= 0:
-        raise ValidationError("Payment must be greater than zero.")
+        raise ValidationError(
+            "Payment must be greater than zero."
+        )
 
     if method not in VALID_PAYMENT_METHODS:
         raise ValidationError("Invalid payment method.")
 
     total_paid = get_total_paid(sale)
-    balance = _money(sale.total_amount - total_paid)
+
+    balance = _money(
+        sale.total_amount - total_paid
+    )
 
     if amount > balance:
         raise ValidationError(
@@ -231,15 +328,45 @@ def add_payment(
     )
 
 
+def _get_product_quantities(items):
+    """
+    Aggregate sale item quantities by product.
+
+    This ensures stock is validated against the total quantity
+    required for each product, even if duplicate lines exist.
+    """
+    quantities = defaultdict(lambda: Decimal("0.000"))
+
+    for item in items:
+        quantities[item.product_id] += item.quantity
+
+    return quantities
+
+
 @transaction.atomic
 def complete_sale(sale_id, cashier=None):
+    """
+    Complete a sale safely when multiple cashiers are operating.
+
+    Lock order:
+        1. Sale
+        2. Products in ascending product ID order
+
+    Stock deductions, stock movements and sale status changes
+    happen inside one atomic database transaction.
+    """
     sale = get_open_sale(sale_id, cashier)
 
     items = list(
-        sale.items.select_related("product").order_by("product_id")
+        sale.items.select_related("product").order_by(
+            "product_id"
+        )
     )
+
     if not items:
-        raise ValidationError("Cannot complete an empty sale.")
+        raise ValidationError(
+            "Cannot complete an empty sale."
+        )
 
     recalculate_sale(sale)
 
@@ -252,29 +379,72 @@ def complete_sale(sale_id, cashier=None):
         )
 
     if total_paid > sale.total_amount:
-        raise ValidationError("Payment exceeds sale total.")
-
-    for item in items:
-        product = Product.objects.select_for_update().get(pk=item.product_id)
-
-        if product.current_stock < item.quantity:
-            raise ValidationError(
-                f"Insufficient stock for {product.name}."
-            )
-
-        product.current_stock -= item.quantity
-        product.save(update_fields=["current_stock"])
-
-        StockMovement.objects.create(
-            product=product,
-            movement_type="SALE",
-            quantity=item.quantity,
-            reference=sale.reference,
-            notes="Stock deducted from completed sale.",
+        raise ValidationError(
+            "Payment exceeds sale total."
         )
 
+    quantities = _get_product_quantities(items)
+
+    product_ids = sorted(quantities.keys())
+
+    # Lock every product in a consistent order.
+    locked_products = list(
+        Product.objects.select_for_update()
+        .filter(pk__in=product_ids)
+        .order_by("pk")
+    )
+
+    products = {
+        product.pk: product
+        for product in locked_products
+    }
+
+    # Validate ALL required stock before deducting ANY stock.
+    for product_id, required_quantity in quantities.items():
+        product = products.get(product_id)
+
+        if product is None:
+            raise ValidationError(
+                "A product in this sale could not be found."
+            )
+
+        if product.current_stock < required_quantity:
+            raise ValidationError(
+                f"Insufficient stock for {product.name}. "
+                f"Available: {product.current_stock}, "
+                f"Required: {required_quantity}."
+            )
+
+    # All products passed validation. Now deduct stock.
+    movements = []
+
+    for product_id in product_ids:
+        product = products[product_id]
+        quantity = quantities[product_id]
+
+        product.current_stock -= quantity
+
+        product.save(
+            update_fields=["current_stock"]
+        )
+
+        movements.append(
+            StockMovement(
+                product=product,
+                movement_type="SALE",
+                quantity=quantity,
+                reference=sale.reference,
+                notes="Stock deducted from completed sale.",
+            )
+        )
+
+    StockMovement.objects.bulk_create(movements)
+
     sale.status = "COMPLETED"
-    sale.save(update_fields=["status"])
+
+    sale.save(
+        update_fields=["status"]
+    )
 
     return sale
 
@@ -282,42 +452,90 @@ def complete_sale(sale_id, cashier=None):
 @transaction.atomic
 def void_sale(sale_id, user=None, reason=""):
     try:
-        sale = Sale.objects.select_for_update().get(pk=sale_id)
+        sale = Sale.objects.select_for_update().get(
+            pk=sale_id
+        )
     except Sale.DoesNotExist:
         raise ValidationError("Sale not found.")
 
     if sale.status == "VOID":
-        raise ValidationError("This sale has already been voided.")
+        raise ValidationError(
+            "This sale has already been voided."
+        )
 
-    is_manager = bool(user and (user.is_staff or user.is_superuser))
+    is_manager = _is_manager(user)
 
     if sale.status == "COMPLETED" and not is_manager:
         raise ValidationError(
-            "Only managers or administrators can void a completed sale."
+            "Only managers or administrators can void "
+            "a completed sale."
         )
 
     if sale.status == "OPEN" and user is not None:
         if not is_manager and sale.cashier_id != user.id:
-            raise ValidationError("You are not authorized to void this sale.")
-
-    if sale.status == "COMPLETED":
-        notes = (reason or "").strip() or "Stock restored from voided sale."
-        items = list(
-            sale.items.select_related("product").order_by("product_id")
-        )
-        for item in items:
-            product = Product.objects.select_for_update().get(pk=item.product_id)
-            product.current_stock += item.quantity
-            product.save(update_fields=["current_stock"])
-
-            StockMovement.objects.create(
-                product=product,
-                movement_type="RETURN",
-                quantity=item.quantity,
-                reference=sale.reference,
-                notes=notes,
+            raise ValidationError(
+                "You are not authorized to void this sale."
             )
 
+    if sale.status == "COMPLETED":
+        notes = (
+            (reason or "").strip()
+            or "Stock restored from voided sale."
+        )
+
+        items = list(
+            sale.items.order_by("product_id")
+        )
+
+        quantities = _get_product_quantities(items)
+
+        product_ids = sorted(quantities.keys())
+
+        locked_products = list(
+            Product.objects.select_for_update()
+            .filter(pk__in=product_ids)
+            .order_by("pk")
+        )
+
+        products = {
+            product.pk: product
+            for product in locked_products
+        }
+
+        movements = []
+
+        for product_id in product_ids:
+            product = products.get(product_id)
+
+            if product is None:
+                raise ValidationError(
+                    "A product in this sale could not be found."
+                )
+
+            quantity = quantities[product_id]
+
+            product.current_stock += quantity
+
+            product.save(
+                update_fields=["current_stock"]
+            )
+
+            movements.append(
+                StockMovement(
+                    product=product,
+                    movement_type="RETURN",
+                    quantity=quantity,
+                    reference=sale.reference,
+                    notes=notes,
+                )
+            )
+
+        StockMovement.objects.bulk_create(movements)
+
     sale.status = "VOID"
-    sale.save(update_fields=["status"])
+
+    sale.save(
+        update_fields=["status"]
+    )
+
     return sale
