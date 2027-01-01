@@ -4,7 +4,11 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QStackedWidget,
+)
 
 import endpoints
 from api_client import api_client
@@ -16,8 +20,10 @@ from theme import APP_STYLESHEET, resource_path
 
 
 APP_USER_MODEL_ID = "RATechnologies.RASupermarket.Desktop.1"
+
 LOGIN_TITLE = "RA Technologies Login"
 DASHBOARD_TITLE = "RA Supermarket Management System"
+
 LOGO_ASSET = "assets/logo.png"
 
 
@@ -27,8 +33,30 @@ class AppWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle(LOGIN_TITLE)
-        self.setMinimumSize(1024, 680)
-        self.resize(1360, 820)
+
+        screen = QApplication.primaryScreen()
+
+        if screen is not None:
+            available = screen.availableGeometry()
+
+            minimum_width = min(900, max(640, available.width() - 40))
+            minimum_height = min(600, max(480, available.height() - 40))
+
+            initial_width = min(1360, available.width())
+            initial_height = min(820, available.height())
+
+            self.setMinimumSize(
+                minimum_width,
+                minimum_height,
+            )
+
+            self.resize(
+                initial_width,
+                initial_height,
+            )
+        else:
+            self.setMinimumSize(900, 600)
+            self.resize(1360, 820)
 
         if app_icon and not app_icon.isNull():
             self.setWindowIcon(app_icon)
@@ -37,23 +65,34 @@ class AppWindow(QMainWindow):
         self.setCentralWidget(self.stack)
 
         self.login_page = LoginWindow()
-        self.login_page.login_successful.connect(self.open_dashboard)
+        self.login_page.login_successful.connect(
+            self.open_dashboard
+        )
+
         self.stack.addWidget(self.login_page)
 
         self.dashboard_page = None
         self._handling_unauthorized = False
 
-        api_client.unauthorized.connect(self.handle_session_expired)
+        api_client.unauthorized.connect(
+            self.handle_session_expired
+        )
 
     def _dashboard_window_title(self):
-        store_name = (getattr(settings_store, "store_name", "") or "").strip()
+        store_name = (
+            getattr(settings_store, "store_name", "") or ""
+        ).strip()
+
         if store_name:
             return f"{store_name} Management System"
+
         return DASHBOARD_TITLE
 
     def refresh_window_title(self):
         if self.dashboard_page is not None:
-            self.setWindowTitle(self._dashboard_window_title())
+            self.setWindowTitle(
+                self._dashboard_window_title()
+            )
 
     def _clear_dashboard(self):
         if self.dashboard_page is None:
@@ -67,9 +106,11 @@ class AppWindow(QMainWindow):
         except (TypeError, RuntimeError):
             pass
 
-        cancel_owner = getattr(api_client, "cancel_owner", None) or getattr(
-            api_client, "cancel_requests_for", None
+        cancel_owner = (
+            getattr(api_client, "cancel_owner", None)
+            or getattr(api_client, "cancel_requests_for", None)
         )
+
         if callable(cancel_owner):
             cancel_owner(dashboard)
 
@@ -78,24 +119,33 @@ class AppWindow(QMainWindow):
 
     def open_dashboard(self, user_data):
         self._handling_unauthorized = False
+
         api_client.set_session(user_data)
+
         self._clear_dashboard()
 
         self.dashboard_page = DashboardWindow(user_data)
+
         self.dashboard_page.logout_requested.connect(
             lambda: self.handle_logout(notify_server=True)
         )
 
         self.stack.addWidget(self.dashboard_page)
         self.stack.setCurrentWidget(self.dashboard_page)
+
         self.refresh_window_title()
 
     def handle_session_expired(self):
-        if self.dashboard_page is None or self._handling_unauthorized:
+        if (
+            self.dashboard_page is None
+            or self._handling_unauthorized
+        ):
             return
 
         self._handling_unauthorized = True
+
         self.handle_logout(notify_server=False)
+
         Notification.warning(
             self,
             "Session Expired",
@@ -114,24 +164,32 @@ class AppWindow(QMainWindow):
             )
 
         api_client.clear_session()
+
         self.stack.setCurrentWidget(self.login_page)
         self.setWindowTitle(LOGIN_TITLE)
+
         self._clear_dashboard()
+
         self.login_page.reset_form()
 
     def closeEvent(self, event):
         self._clear_dashboard()
-        shutdown = getattr(api_client, "shutdown", None) or getattr(
-            api_client, "cancel_all", None
+
+        shutdown = (
+            getattr(api_client, "shutdown", None)
+            or getattr(api_client, "cancel_all", None)
         )
+
         if callable(shutdown):
             shutdown()
+
         super().closeEvent(event)
 
 
 def _configure_windows_app_id():
     if sys.platform != "win32":
         return
+
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             APP_USER_MODEL_ID
@@ -142,26 +200,40 @@ def _configure_windows_app_id():
 
 def _load_app_icon():
     logo_path = Path(resource_path(LOGO_ASSET))
-    return QIcon(str(logo_path)) if logo_path.is_file() else QIcon()
+
+    if logo_path.is_file():
+        return QIcon(str(logo_path))
+
+    return QIcon()
 
 
 def main():
     _configure_windows_app_id()
+
+    # Preserve the original high-DPI scaling behaviour.
+    # This must be set before QApplication is created.
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
 
     app = QApplication(sys.argv)
+
     app.setApplicationName(APP_NAME)
     app.setOrganizationName(ORG_NAME)
-    app.setFont(QFont("Segoe UI", 10))
+
+    app.setFont(
+        QFont("Segoe UI", 10)
+    )
+
     app.setStyleSheet(APP_STYLESHEET)
 
     app_icon = _load_app_icon()
+
     if not app_icon.isNull():
         app.setWindowIcon(app_icon)
 
     window = AppWindow(app_icon=app_icon)
+
     window.showMaximized()
 
     sys.exit(app.exec())
