@@ -1,0 +1,186 @@
+
+
+# RA SUPERMARKET MANAGEMENT SYSTEM
+## Project Progress Record
+
+**Project:** RA Supermarket Management System  
+**Developer:** RA Technologies  
+**Platform:** Windows Desktop  
+**Backend:** Django 5.2.20  
+**Desktop:** PySide6  
+**Database:** PostgreSQL  
+**Development environment:** VS Code, PowerShell, Python 3.12
+
+**Current project directory:**
+`D:\RA Technoligies\Supermarket-Management-System`
+
+---
+
+## 1. Project architecture
+
+- Django backend provides APIs and business logic.
+- PySide6 desktop application provides the user interface.
+- PostgreSQL stores application data.
+- Barcode scanner support is required for POS operations.
+- The system is designed for a single supermarket.
+
+## 2. Desktop modules
+
+| Module | Status |
+|---|---|
+| Login and authentication | Implemented |
+| Overview | Under improvement |
+| POS | Implemented; continued refinement |
+| Products | Implemented |
+| Inventory | Implemented; continued refinement |
+| Purchases | Implemented |
+| Suppliers | Implemented |
+| Payments | Implemented; continued refinement |
+| Expenses | Existing module |
+| Employees | Existing module |
+| Reports | Existing module |
+| Settings | Existing module |
+
+*Statuses should be verified against the latest working files before further development.*
+
+## 3. Backend applications
+
+- inventory
+- purchasing
+- sales
+- suppliers
+- sync_service
+
+The backend API includes product management, sales operations, payments, sales summaries and sales trends.
+
+## 4. Important existing business logic
+
+### Inventory
+- Products have categories and suppliers.
+- Opening stock creates an adjustment movement.
+- Stock movements track inventory changes.
+- Product images are supported.
+
+### POS
+- Selecting a product adds it to the sale.
+- Barcode scanning is supported.
+- Payments support Cash, M-PESA and Card.
+- Completing a sale updates its status.
+- Opening POS must not create an unnecessary sale.
+- Only completed sales should appear in completed sales history.
+- Managers/staff with appropriate permissions can void completed sales.
+
+### VAT
+Product tax categories:
+- UNCLASSIFIED
+- STANDARD
+- ZERO_RATED
+- EXEMPT
+
+Tax-related fields include:
+- tax_rate
+- price_includes_tax
+- taxable_amount
+- vat_amount
+- zero_rated_amount
+- exempt_amount
+
+Sale items retain tax snapshots. Shelf prices remain tax-inclusive where configured.
+
+**Important:** Do not modify existing VAT calculations or tax behaviour when working on unrelated modules.
+
+## 5. Current development objective: Overview
+
+### Required improvements
+
+1. Modern, professional dashboard presentation.
+2. Responsive cards and layouts.
+3. Charts and quick actions.
+4. Recent Activity table.
+5. Consistent alignment and presentation.
+6. Compatibility with laptop screens and lower-resolution external monitors.
+
+### Recent Activity requirements
+
+The table must contain:
+
+| Column | Alignment |
+|---|---|
+| Product | Left |
+| Cashier | Left |
+| Total | Right |
+| Status | Centre |
+| Date | Left |
+
+Additional requirements:
+- One row per sale.
+- Multiple products from the same sale displayed together.
+- Display actual product names.
+- Status indicators must fit their content.
+- Table headers must align with their corresponding rows.
+- Do not display sale reference as a column.
+
+### Current technical investigation
+
+The dashboard requests:
+
+`endpoints.POS_SALES`
+
+The URL configuration maps this to:
+
+`pos_views.sales_collection`
+
+URL:
+
+`pos/sales/`
+
+The individual sale serializer/helper `sale_details()` already provides an `items` collection containing product names through `SaleItem.product_name`.
+
+**Outstanding investigation:** Establish whether `sales_collection` includes those item details in its sales-history response.
+
+Do not assume its response structure until verified.
+
+Files already shared in the development conversation:
+- `dashboard.py`
+- Sales models
+- POS views
+- Sales URL configuration
+
+Do not unnecessarily request these files again.
+
+## 6. Development rules
+
+1. Always examine existing code before making changes.
+2. Provide complete, ready-to-paste files when changing code.
+3. Preserve existing functionality.
+4. Do not introduce unrelated modifications.
+5. Do not alter existing parameters unnecessarily.
+6. Do not change VAT or POS logic while working on unrelated modules.
+7. Fix identified issues before introducing additional features.
+8. Test each change before proceeding.
+9. Record completed changes and outstanding issues.
+10. Never ask for code that has already been provided and remains available.
+
+## 7. Session checkpoint procedure
+
+At the end of every development session, record:
+
+- Objective worked on.
+- Files examined.
+- Files modified.
+- Changes completed.
+- Tests performed.
+- Outstanding bugs.
+- Exact next development step.
+
+## 8. Immediate next action
+
+Continue the Overview module.
+
+Investigate `sales_collection` and establish the actual sales-history response structure.
+
+Then correct the Recent Activity product display and table alignment without disrupting the existing dashboard functionality.
+
+---
+
+**Project principle:** Preserve working functionality. Make controlled changes. Verify before proceeding.

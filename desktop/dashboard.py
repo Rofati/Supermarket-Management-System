@@ -1,3 +1,4 @@
+
 from datetime import date, datetime, timedelta
 import importlib
 import inspect
@@ -55,6 +56,8 @@ SVG_TEMPLATE = (
 )
 
 RIGHT_ALIGN = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+LEFT_ALIGN = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+CENTER_ALIGN = Qt.AlignmentFlag.AlignCenter
 
 EXCLUDED_SALE_STATUSES = {
     "OPEN",
@@ -107,6 +110,85 @@ def _parse_local_date(raw_value):
         return date.fromisoformat(text[:10])
     except ValueError:
         return None
+
+
+def _sale_product_names(sale):
+    """
+    Return a readable product summary for a sale.
+
+    Supports the common nested representations returned by sale serializers:
+    items, sale_items, lines, products, and product-name summary fields.
+    """
+    if not isinstance(sale, dict):
+        return "Product details unavailable"
+
+    direct_names = (
+        sale.get("product_names")
+        or sale.get("products_summary")
+        or sale.get("product_summary")
+    )
+    if isinstance(direct_names, str) and direct_names.strip():
+        return direct_names.strip()
+
+    line_items = (
+        sale.get("items")
+        or sale.get("sale_items")
+        or sale.get("lines")
+        or sale.get("products")
+        or []
+    )
+
+    if isinstance(line_items, dict):
+        line_items = line_items.get("results") or line_items.get("items") or []
+
+    names = []
+
+    if isinstance(line_items, (list, tuple)):
+        for line in line_items:
+            if isinstance(line, str):
+                name = line.strip()
+                quantity = None
+            elif isinstance(line, dict):
+                product = line.get("product")
+                if isinstance(product, dict):
+                    name = (
+                        product.get("name")
+                        or product.get("product_name")
+                        or product.get("title")
+                        or ""
+                    )
+                elif isinstance(product, str):
+                    name = product
+                else:
+                    name = ""
+
+                name = (
+                    line.get("product_name")
+                    or line.get("name")
+                    or line.get("title")
+                    or name
+                )
+                quantity = (
+                    line.get("quantity")
+                    or line.get("qty")
+                    or line.get("sold_quantity")
+                )
+            else:
+                continue
+
+            name = str(name or "").strip()
+            if not name:
+                continue
+
+            if quantity not in (None, "", 0, "0", 1, "1"):
+                names.append(f"{quantity} × {name}")
+            else:
+                names.append(name)
+
+    if names:
+        return ", ".join(names)
+
+    return "Product details unavailable"
 
 
 class DashboardWindow(QWidget):
@@ -546,8 +628,8 @@ class DashboardWindow(QWidget):
         card.setStyleSheet(
             "QFrame#card {"
             "  background-color: #FFFFFF;"
-            "  border: 1px solid #CBD5E1;"
-            "  border-radius: 10px;"
+            "  border: 1px solid #D8E1EC;"
+            "  border-radius: 14px;"
             "}"
             "QLabel {"
             "  background-color: transparent;"
@@ -556,8 +638,8 @@ class DashboardWindow(QWidget):
         )
 
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(20, 18, 20, 18)
-        card_layout.setSpacing(10)
+        card_layout.setContentsMargins(18, 16, 18, 16)
+        card_layout.setSpacing(12)
 
         title_label = QLabel(title)
         title_label.setObjectName("sectionTitle")
@@ -600,8 +682,8 @@ class DashboardWindow(QWidget):
         )
 
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 12, 4, 12)
-        layout.setSpacing(16)
+        layout.setContentsMargins(0, 10, 6, 12)
+        layout.setSpacing(14)
 
         self.overview_cards_layout = QGridLayout()
         self.overview_cards_layout.setSpacing(14)
@@ -644,12 +726,12 @@ class DashboardWindow(QWidget):
             card.setStyleSheet(
                 f"QFrame#{card_name} {{"
                 "  background-color: #FFFFFF;"
-                "  border: 1px solid #CBD5E1;"
-                "  border-radius: 10px;"
+                "  border: 1px solid #D8E1EC;"
+                "  border-radius: 14px;"
                 "}"
                 f"QFrame#{card_name}:hover {{"
-                "  border: 1px solid #3B82F6;"
-                "  background-color: #F8FAFC;"
+                "  border: 1px solid #93C5FD;"
+                "  background-color: #F8FBFF;"
                 "}"
                 "QLabel {"
                 "  background-color: transparent;"
@@ -670,7 +752,7 @@ class DashboardWindow(QWidget):
 
         if chart_cls is not None:
             self.sales_chart = chart_cls(parent=sales_card)
-            self.sales_chart.setMinimumHeight(180)
+            self.sales_chart.setMinimumHeight(190)
 
             if (
                 hasattr(self.sales_chart, "bar_clicked")
@@ -705,7 +787,7 @@ class DashboardWindow(QWidget):
             button = QPushButton(text)
             button.setObjectName("quickActionButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setMinimumHeight(38)
+            button.setMinimumHeight(42)
 
             button.clicked.connect(
                 lambda checked=False, name=page_name: self.navigate(name)
@@ -721,22 +803,77 @@ class DashboardWindow(QWidget):
         )
 
         self.activity_table = create_table(
-            ["REFERENCE", "CASHIER", "TOTAL", "STATUS", "DATE"],
+            ["PRODUCT", "CASHIER", "TOTAL", "STATUS", "DATE"],
             resize_modes={
                 0: QHeaderView.ResizeMode.Stretch,
-                1: QHeaderView.ResizeMode.Stretch,
+                1: QHeaderView.ResizeMode.ResizeToContents,
                 2: QHeaderView.ResizeMode.Fixed,
                 3: QHeaderView.ResizeMode.Fixed,
                 4: QHeaderView.ResizeMode.Fixed,
             },
-            row_height=42,
+            row_height=44,
         )
 
-        self.activity_table.setColumnWidth(2, 130)
-        self.activity_table.setColumnWidth(3, 120)
-        self.activity_table.setColumnWidth(4, 160)
-        self.activity_table.setMinimumHeight(180)
+        activity_header = self.activity_table.horizontalHeader()
+
+        # Product uses the remaining available width.
+        activity_header.setSectionResizeMode(
+            0,
+            QHeaderView.ResizeMode.Stretch,
+        )
+
+        # Cashier adjusts to the displayed username.
+        activity_header.setSectionResizeMode(
+            1,
+            QHeaderView.ResizeMode.ResizeToContents,
+        )
+
+        # Keep financial and status columns at consistent widths.
+        activity_header.setSectionResizeMode(
+            2,
+            QHeaderView.ResizeMode.Fixed,
+        )
+        activity_header.setSectionResizeMode(
+            3,
+            QHeaderView.ResizeMode.Fixed,
+        )
+        activity_header.setSectionResizeMode(
+            4,
+            QHeaderView.ResizeMode.Fixed,
+        )
+
+        self.activity_table.setColumnWidth(2, 140)
+        self.activity_table.setColumnWidth(3, 125)
+        self.activity_table.setColumnWidth(4, 165)
+
+        activity_header.setMinimumSectionSize(78)
+        activity_header.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignVCenter
+        )
+
+        # Align each heading with its corresponding table content.
+        header_alignments = {
+            0: LEFT_ALIGN,
+            1: LEFT_ALIGN,
+            2: RIGHT_ALIGN,
+            3: CENTER_ALIGN,
+            4: LEFT_ALIGN,
+        }
+
+        for column, alignment in header_alignments.items():
+            header_item = self.activity_table.horizontalHeaderItem(column)
+            if header_item is not None:
+                header_item.setTextAlignment(alignment)
+
+        self.activity_table.verticalHeader().setVisible(False)
+        self.activity_table.setAlternatingRowColors(True)
+        self.activity_table.setShowGrid(False)
+        self.activity_table.setWordWrap(False)
+        self.activity_table.setMinimumHeight(190)
         self.activity_table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        self.activity_table.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
 
@@ -1027,18 +1164,24 @@ class DashboardWindow(QWidget):
         statuses = []
         today_total = 0.0
 
-        for idx, sale in enumerate(sales):
-            ref = (
-                sale.get("reference")
-                or sale.get("receipt_number")
-                or f"SALE-{sale.get('id', '')}"
-            )
+        visible_sales = []
+
+        for sale in sales:
+            if not isinstance(sale, dict):
+                continue
 
             cashier = (
                 sale.get("cashier_name")
                 or sale.get("cashier")
                 or "-"
             )
+            if isinstance(cashier, dict):
+                cashier = (
+                    cashier.get("full_name")
+                    or cashier.get("username")
+                    or cashier.get("name")
+                    or "-"
+                )
 
             total_val = float(
                 sale.get("total_amount")
@@ -1058,25 +1201,43 @@ class DashboardWindow(QWidget):
                 or ""
             )
 
-            if idx < 10:
+            if len(visible_sales) < 10:
+                product_text = _sale_product_names(sale)
+                product_item = make_table_item(
+                    product_text,
+                    bold=True,
+                )
+                product_item.setToolTip(product_text)
+                product_item.setTextAlignment(LEFT_ALIGN)
+
+                cashier_item = make_table_item(str(cashier))
+                cashier_item.setTextAlignment(LEFT_ALIGN)
+
+                total_item = make_table_item(
+                    format_currency(total_val),
+                    align=RIGHT_ALIGN,
+                )
+                total_item.setTextAlignment(RIGHT_ALIGN)
+
+                date_item = make_table_item(
+                    format_timestamp(created)
+                )
+                date_item.setTextAlignment(LEFT_ALIGN)
+
                 rows.append(
                     [
-                        make_table_item(ref, bold=True),
-                        make_table_item(str(cashier)),
-                        make_table_item(
-                            format_currency(total_val),
-                            align=RIGHT_ALIGN,
-                        ),
+                        product_item,
+                        cashier_item,
+                        total_item,
                         make_table_item(""),
-                        make_table_item(
-                            format_timestamp(created)
-                        ),
+                        date_item,
                     ]
                 )
 
                 statuses.append(
                     (status_text, status_color)
                 )
+                visible_sales.append(sale)
 
             if raw_status.upper() not in EXCLUDED_SALE_STATUSES:
                 sale_day = _parse_local_date(created)
@@ -1090,7 +1251,7 @@ class DashboardWindow(QWidget):
         set_table_rows(
             self.activity_table,
             rows,
-            row_data=sales[:10],
+            row_data=visible_sales,
         )
 
         for row_idx, (status_text, status_color) in enumerate(statuses):
@@ -1497,8 +1658,8 @@ class DashboardWindow(QWidget):
 
             QFrame#card, QFrame#statCard {
                 background-color: #FFFFFF;
-                border: 1px solid #CBD5E1;
-                border-radius: 10px;
+                border: 1px solid #D8E1EC;
+                border-radius: 14px;
             }
 
             QFrame#card QLabel, QFrame#statCard QLabel {
@@ -1542,14 +1703,27 @@ class DashboardWindow(QWidget):
                 gridline-color: #F1F5F9;
             }
 
+            QTableWidget {
+                alternate-background-color: #F7FAFE;
+                color: #1E293B;
+                selection-background-color: #DBEAFE;
+                selection-color: #0F172A;
+                padding: 2px;
+            }
+
+            QTableWidget::item {
+                padding: 7px 10px;
+                border-bottom: 1px solid #EDF2F7;
+            }
+
             QHeaderView::section {
-                background-color: #F8FAFC;
-                color: #475569;
+                background-color: #EDF4FC;
+                color: #334155;
                 font-size: 11px;
                 font-weight: 700;
-                padding: 8px 10px;
+                padding: 10px 12px;
                 border: none;
-                border-bottom: 1px solid #E2E8F0;
+                border-bottom: 1px solid #D8E4F2;
             }
 
             QLabel#placeholderTitle {
@@ -1561,16 +1735,16 @@ class DashboardWindow(QWidget):
             QPushButton#quickActionButton {
                 background-color: #EFF6FF;
                 color: #2563EB;
-                border: 1px solid #BFDBFE;
-                border-radius: 7px;
-                padding: 10px 16px;
+                border: 1px solid #C7DDF8;
+                border-radius: 9px;
+                padding: 11px 16px;
                 font-size: 12px;
                 font-weight: 700;
             }
 
             QPushButton#quickActionButton:hover {
-                background-color: #2563EB;
+                background-color: #1D4ED8;
                 color: #FFFFFF;
-                border: 1px solid #2563EB;
+                border: 1px solid #1D4ED8;
             }
         """)

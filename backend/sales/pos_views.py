@@ -215,10 +215,30 @@ def _sale_list_row(sale):
         "total_amount": str(sale.total_amount),
         "total_paid": str(total_paid),
         "balance": str(sale.total_amount - total_paid),
+
+        # Product count
         "item_count": sale.items.count(),
+
+        # Product details for Overview and sales history.
+        # All products belonging to this sale are returned
+        # together in one sale record.
+        "items": [
+            {
+                "id": item.id,
+                "product_id": item.product_id,
+                "product_name": item.product_name,
+                "barcode": item.barcode,
+                "quantity": str(item.quantity),
+                "unit_price": str(item.unit_price),
+                "line_total": str(item.line_total),
+            }
+            for item in sale.items.all()
+        ],
+
         "payment_methods": ", ".join(methods) if methods else "-",
         "created_at": (
-            sale.created_at.isoformat() if sale.created_at else None
+            sale.created_at.isoformat()
+            if sale.created_at else None
         ),
     }
 
