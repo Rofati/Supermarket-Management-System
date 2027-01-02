@@ -1,6 +1,10 @@
 
 from collections import defaultdict
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import (
+    Decimal,
+    InvalidOperation,
+    ROUND_HALF_UP,
+)
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -12,6 +16,7 @@ from .models import Payment, Sale, SaleItem
 
 
 MONEY_QUANT = Decimal("0.01")
+ZERO_MONEY = Decimal("0.00")
 
 VALID_PAYMENT_METHODS = {
     code for code, _label in Payment.PAYMENT_METHODS
@@ -19,10 +24,13 @@ VALID_PAYMENT_METHODS = {
 
 
 def _money(value):
-    return Decimal(value).quantize(
-        MONEY_QUANT,
-        rounding=ROUND_HALF_UP,
-    )
+    try:
+        return Decimal(str(value)).quantize(
+            MONEY_QUANT,
+            rounding=ROUND_HALF_UP,
+        )
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValidationError("Invalid monetary amount.")
 
 
 def _to_decimal(value, label="Value"):
@@ -30,9 +38,14 @@ def _to_decimal(value, label="Value"):
         raise ValidationError(f"{label} is required.")
 
     try:
-        return Decimal(str(value))
+        result = Decimal(str(value).strip())
     except (InvalidOperation, TypeError, ValueError):
         raise ValidationError(f"Invalid {label.lower()}.")
+
+    if not result.is_finite():
+        raise ValidationError(f"Invalid {label.lower()}.")
+
+    return result
 
 
 def _user_role(user):
@@ -49,9 +62,14 @@ def _user_role(user):
         return "ADMIN"
 
     try:
-        return user.employee_profile.role
+        employee = user.employee_profile
     except Employee.DoesNotExist:
         return None
+
+    if employee.employment_status != "ACTIVE":
+        return None
+
+    return employee.role
 
 
 def _is_manager(user):
@@ -103,7 +121,7 @@ def get_total_paid(sale):
         total=Sum("amount")
     )["total"]
 
-    return total or Decimal("0.00")
+    return total or ZERO_MONEY
 
 
 def validate_payment_balance(sale):
@@ -120,7 +138,7 @@ def recalculate_sale(sale):
     subtotal = _money(
         sum(
             (item.line_total for item in sale.items.all()),
-            Decimal("0.00"),
+            ZERO_MONEY,
         )
     )
 
@@ -287,43 +305,90 @@ def remove_sale_item(
 def add_payment(
     sale_id,
     method,
-    amount,
+    amount_received,
     reference="",
     cashier=None,
 ):
+    """
+    Record a payment using the actual amount received.
+
+    CASH:
+        - Amount received may exceed the outstanding balance.
+        - Only the outstanding balance is applied to the sale.
+        - The excess is recorded as change due.
+        - Partial cash payments are supported.
+
+    MPESA / CARD:
+        - The received amount is applied in full.
+        - The amount cannot exceed the outstanding balance.
+        - Change due is always zero.
+
+    Payment.amount remains the amount credited to the sale.
+    Payment.amount_received records what the customer actually paid.
+    Payment.change_due records any cash returned.
+    """
+
     # Locking the sale serializes concurrent payment requests.
     sale = get_open_sale(sale_id, cashier)
 
     method = (method or "").strip().upper()
     reference = (reference or "").strip()
 
-    amount = _money(
-        _to_decimal(amount, "Payment amount")
-    )
-
-    if amount <= 0:
-        raise ValidationError(
-            "Payment must be greater than zero."
-        )
-
     if method not in VALID_PAYMENT_METHODS:
         raise ValidationError("Invalid payment method.")
 
-    total_paid = get_total_paid(sale)
+    received = _money(
+        _to_decimal(amount_received, "Amount received")
+    )
+
+    if received <= ZERO_MONEY:
+        raise ValidationError(
+            "Amount received must be greater than zero."
+        )
+
+    total_paid = _money(get_total_paid(sale))
 
     balance = _money(
         sale.total_amount - total_paid
     )
 
-    if amount > balance:
+    if balance <= ZERO_MONEY:
         raise ValidationError(
-            f"Payment exceeds outstanding balance of {balance}."
+            "This sale has already been fully paid."
+        )
+
+    if method == "CASH":
+        # Apply only the outstanding balance.
+        amount_applied = min(received, balance)
+
+        # Return any excess cash to the customer.
+        change_due = _money(
+            max(received - balance, ZERO_MONEY)
+        )
+
+    else:
+        # Electronic payments must match the amount credited.
+        if received > balance:
+            raise ValidationError(
+                f"Payment exceeds outstanding balance of {balance}."
+            )
+
+        amount_applied = received
+        change_due = ZERO_MONEY
+
+    amount_applied = _money(amount_applied)
+
+    if amount_applied <= ZERO_MONEY:
+        raise ValidationError(
+            "Payment applied must be greater than zero."
         )
 
     return Payment.objects.create(
         sale=sale,
         method=method,
-        amount=amount,
+        amount=amount_applied,
+        amount_received=received,
+        change_due=change_due,
         reference=reference,
     )
 

@@ -1,14 +1,23 @@
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
-from django.db.models import Q, Sum, F, DecimalField, ExpressionWrapper
+from django.db.models import (
+    Q,
+    Sum,
+    F,
+    DecimalField,
+    ExpressionWrapper,
+)
 from django.db.models.functions import Coalesce
-from django.core.exceptions import ValidationError
 
 from rest_framework import viewsets, filters, status
 from rest_framework.decorators import action
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.parsers import (
+    MultiPartParser,
+    FormParser,
+    JSONParser,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
@@ -23,24 +32,21 @@ from .serializers import (
 
 
 class CategoryViewSet(viewsets.ModelViewSet):
-
     queryset = Category.objects.all().order_by("name")
     serializer_class = CategorySerializer
     permission_classes = [IsAuthenticated]
 
 
 class SupplierViewSet(viewsets.ModelViewSet):
-
     queryset = Supplier.objects.all().order_by("name")
     serializer_class = SupplierSerializer
     permission_classes = [IsAuthenticated]
 
 
 class ProductViewSet(viewsets.ModelViewSet):
-
     queryset = Product.objects.select_related(
         "category",
-        "supplier"
+        "supplier",
     ).all().order_by("-created_at")
 
     serializer_class = ProductSerializer
@@ -63,7 +69,6 @@ class ProductViewSet(viewsets.ModelViewSet):
     ]
 
     def get_queryset(self):
-
         queryset = super().get_queryset()
 
         search = self.request.query_params.get("q")
@@ -72,15 +77,13 @@ class ProductViewSet(viewsets.ModelViewSet):
 
         if search:
             queryset = queryset.filter(
-                Q(name__icontains=search) |
-                Q(barcode__icontains=search) |
-                Q(category__name__icontains=search)
+                Q(name__icontains=search)
+                | Q(barcode__icontains=search)
+                | Q(category__name__icontains=search)
             )
 
         if category:
-            queryset = queryset.filter(
-                category_id=category
-            )
+            queryset = queryset.filter(category_id=category)
 
         if active is not None:
             queryset = queryset.filter(
@@ -91,32 +94,31 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def summary(self, request):
-
         products = Product.objects.filter(is_active=True)
 
         total_products = products.count()
 
         low_stock = products.filter(
             current_stock__gt=0,
-            current_stock__lte=F("reorder_level")
+            current_stock__lte=F("reorder_level"),
         ).count()
 
         out_of_stock = products.filter(
-            current_stock__lte=0
+            current_stock__lte=0,
         ).count()
 
         valuation_expression = ExpressionWrapper(
             F("current_stock") * F("purchase_price"),
             output_field=DecimalField(
                 max_digits=24,
-                decimal_places=3
-            )
+                decimal_places=3,
+            ),
         )
 
         stock_valuation = products.aggregate(
             total=Coalesce(
                 Sum(valuation_expression),
-                Decimal("0.000")
+                Decimal("0.000"),
             )
         )["total"]
 
@@ -129,68 +131,106 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"])
     def low_stock(self, request):
-
         products = self.get_queryset().filter(
             is_active=True,
-            current_stock__lte=F("reorder_level")
-        ).exclude(current_stock__lte=0)
-
-        serializer = self.get_serializer(
-            products,
-            many=True
+            current_stock__gt=0,
+            current_stock__lte=F("reorder_level"),
         )
 
+        page = self.paginate_queryset(products)
+
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(products, many=True)
+        return Response(serializer.data)
+
+    @action(detail=False, methods=["get"])
+    def out_of_stock(self, request):
+        products = self.get_queryset().filter(
+            is_active=True,
+            current_stock__lte=0,
+        )
+
+        page = self.paginate_queryset(products)
+
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+
+        serializer = self.get_serializer(products, many=True)
         return Response(serializer.data)
 
     @action(detail=True, methods=["post"])
     def adjust_stock(self, request, pk=None):
-
-        product_id = pk
-
         action_type = request.data.get("action")
-        quantity = request.data.get("quantity")
-        notes = request.data.get("notes", "").strip()
-        reference = request.data.get("reference", "").strip()
 
-        if action_type not in ["INCREASE", "DECREASE", "DAMAGE", "RETURN"]:
+        raw_quantity = request.data.get("quantity")
+        notes = str(request.data.get("notes") or "").strip()
+        reference = str(request.data.get("reference") or "").strip()
+
+        valid_actions = [
+            "INCREASE",
+            "DECREASE",
+            "DAMAGE",
+            "RETURN",
+        ]
+
+        if action_type not in valid_actions:
             return Response(
                 {"error": "Invalid stock adjustment action."},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
-            quantity = Decimal(str(quantity))
+            quantity = Decimal(str(raw_quantity))
 
             if not quantity.is_finite() or quantity <= 0:
                 raise ValueError
 
-        except (TypeError, ValueError, ArithmeticError):
+            if quantity != quantity.quantize(Decimal("0.001")):
+                raise ValueError
+
+        except (
+            TypeError,
+            ValueError,
+            InvalidOperation,
+            ArithmeticError,
+        ):
             return Response(
-                {"error": "Enter a valid quantity greater than zero."},
-                status=status.HTTP_400_BAD_REQUEST
+                {
+                    "error": (
+                        "Enter a valid quantity greater than zero "
+                        "with no more than three decimal places."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         if not notes:
             return Response(
-                {"error": "Please provide a reason for this stock movement."},
-                status=status.HTTP_400_BAD_REQUEST
+                {
+                    "error": (
+                        "Please provide a reason for this stock movement."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         with transaction.atomic():
-
             product = Product.objects.select_for_update().filter(
-                pk=product_id,
-                is_active=True
+                pk=pk,
+                is_active=True,
             ).first()
 
             if product is None:
                 return Response(
                     {"error": "Product not found or inactive."},
-                    status=status.HTTP_404_NOT_FOUND
+                    status=status.HTTP_404_NOT_FOUND,
                 )
 
             if action_type in ["DECREASE", "DAMAGE"]:
-
                 if product.current_stock < quantity:
                     return Response(
                         {
@@ -199,7 +239,7 @@ class ProductViewSet(viewsets.ModelViewSet):
                                 f"Available quantity: {product.current_stock}"
                             )
                         },
-                        status=status.HTTP_400_BAD_REQUEST
+                        status=status.HTTP_400_BAD_REQUEST,
                     )
 
                 product.current_stock -= quantity
@@ -209,18 +249,19 @@ class ProductViewSet(viewsets.ModelViewSet):
 
             product.save(update_fields=["current_stock"])
 
-            movement_notes = f"{action_type}: {notes}"
+            movement_type = {
+                "INCREASE": "ADJUSTMENT",
+                "DECREASE": "ADJUSTMENT",
+                "DAMAGE": "DAMAGE",
+                "RETURN": "RETURN",
+            }[action_type]
 
             StockMovement.objects.create(
                 product=product,
-                movement_type=(
-                    "RETURN" if action_type == "RETURN"
-                    else "DAMAGE" if action_type == "DAMAGE"
-                    else "ADJUSTMENT"
-                ),
+                movement_type=movement_type,
                 quantity=quantity,
                 reference=reference,
-                notes=movement_notes
+                notes=f"{action_type}: {notes}",
             )
 
         return Response({
@@ -232,32 +273,35 @@ class ProductViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"])
     def movements(self, request, pk=None):
-
         product = self.get_object()
 
         movements = StockMovement.objects.filter(
-            product=product
+            product=product,
         ).order_by("-created_at")
+
+        page = self.paginate_queryset(movements)
+
+        if page is not None:
+            serializer = StockMovementSerializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
 
         serializer = StockMovementSerializer(
             movements,
-            many=True
+            many=True,
         )
 
         return Response(serializer.data)
 
 
 class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
-
     queryset = StockMovement.objects.select_related(
-        "product"
+        "product",
     ).all().order_by("-created_at")
 
     serializer_class = StockMovementSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-
         queryset = super().get_queryset()
 
         product = self.request.query_params.get("product")
@@ -269,15 +313,15 @@ class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
 
         if movement_type:
             queryset = queryset.filter(
-                movement_type=movement_type.upper()
+                movement_type=movement_type.upper(),
             )
 
         if search:
             queryset = queryset.filter(
-                Q(product__name__icontains=search) |
-                Q(product__barcode__icontains=search) |
-                Q(reference__icontains=search) |
-                Q(notes__icontains=search)
+                Q(product__name__icontains=search)
+                | Q(product__barcode__icontains=search)
+                | Q(reference__icontains=search)
+                | Q(notes__icontains=search)
             )
 
         return queryset

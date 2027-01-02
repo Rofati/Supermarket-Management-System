@@ -1,4 +1,3 @@
-
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
@@ -17,6 +16,9 @@ urlpatterns = [
 
     # Employee Management API
     path("api/employees/", include("employees.urls")),
+
+    # M-PESA Integration API
+    path("api/mpesa/", include("mpesa.urls")),
 ]
 
 

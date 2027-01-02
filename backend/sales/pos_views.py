@@ -182,6 +182,8 @@ def sale_details(sale):
                 "id": payment.id,
                 "method": payment.method,
                 "amount": str(payment.amount),
+                "amount_received": str(payment.amount_received),
+                "change_due": str(payment.change_due),
                 "reference": payment.reference,
                 "created_at": (
                     payment.created_at.isoformat()
@@ -215,13 +217,7 @@ def _sale_list_row(sale):
         "total_amount": str(sale.total_amount),
         "total_paid": str(total_paid),
         "balance": str(sale.total_amount - total_paid),
-
-        # Product count
         "item_count": sale.items.count(),
-
-        # Product details for Overview and sales history.
-        # All products belonging to this sale are returned
-        # together in one sale record.
         "items": [
             {
                 "id": item.id,
@@ -234,7 +230,6 @@ def _sale_list_row(sale):
             }
             for item in sale.items.all()
         ],
-
         "payment_methods": ", ".join(methods) if methods else "-",
         "created_at": (
             sale.created_at.isoformat()
@@ -371,7 +366,6 @@ def sales_collection(request):
         except Product.DoesNotExist:
             return error_response("Product not found.")
 
-    # GET: completed sales history.
     denied = require_roles(
         request,
         ("ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"),
@@ -386,8 +380,6 @@ def sales_collection(request):
         .order_by("-created_at")
     )
 
-    # Cashiers see only their own completed sales.
-    # Managers, administrators and accountants see all.
     if not _can_view_all_records(request.user):
         qs = qs.filter(cashier=request.user)
 
@@ -506,7 +498,6 @@ def payments_list(request):
             created_at__date__lte=date_to
         )
 
-    # Exclude void transactions from totals unless explicitly selected.
     summary_qs = (
         qs if sale_status == "VOID"
         else qs.exclude(sale__status="VOID")
@@ -562,6 +553,8 @@ def payments_list(request):
             ),
             "method": payment.method,
             "amount": str(payment.amount),
+            "amount_received": str(payment.amount_received),
+            "change_due": str(payment.change_due),
             "reference": payment.reference or "",
             "created_at": (
                 payment.created_at.isoformat()
@@ -598,7 +591,6 @@ def sales_summary(request):
         sale__status="COMPLETED",
     )
 
-    # Cashiers receive only their own figures.
     if not _can_view_all_records(request.user):
         completed = completed.filter(
             cashier=request.user
@@ -861,14 +853,23 @@ def record_sale_payment(request, sale_id):
         return denied
 
     method = request.data.get("method")
-    amount = request.data.get("amount")
+
+    # The API now requires the actual amount received.
+    # It deliberately does not fall back to the old "amount" key.
+    amount_received = request.data.get("amount_received")
+
     reference = request.data.get("reference", "")
+
+    if amount_received is None or str(amount_received).strip() == "":
+        return error_response(
+            "Amount received is required."
+        )
 
     try:
         add_payment(
             sale_id=sale_id,
             method=method,
-            amount=amount,
+            amount_received=amount_received,
             reference=reference,
             cashier=request.user,
         )

@@ -126,13 +126,11 @@ class SaleItem(models.Model):
         ],
     )
 
-    # Original gross line total.
     line_total = models.DecimalField(
         max_digits=12,
         decimal_places=2,
     )
 
-    # Tax snapshot captured for this sale item.
     tax_category = models.CharField(
         max_length=20,
         choices=TAX_CATEGORY_CHOICES,
@@ -149,7 +147,6 @@ class SaleItem(models.Model):
         ],
     )
 
-    # Amount excluding VAT for standard-rated supplies.
     taxable_amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -197,11 +194,33 @@ class Payment(models.Model):
         choices=PAYMENT_METHODS,
     )
 
+    # Amount actually credited to the sale.
     amount = models.DecimalField(
         max_digits=12,
         decimal_places=2,
         validators=[
             MinValueValidator(Decimal("0.01")),
+        ],
+    )
+
+    # Actual amount received from the customer.
+    # Defaults preserve existing historical records.
+    amount_received = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[
+            MinValueValidator(Decimal("0.00")),
+        ],
+    )
+
+    # Cash returned to the customer.
+    change_due = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        validators=[
+            MinValueValidator(Decimal("0.00")),
         ],
     )
 

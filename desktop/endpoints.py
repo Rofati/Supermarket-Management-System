@@ -1,3 +1,4 @@
+
 AUTH_BASE = "/api/auth/"
 AUTH_LOGIN = f"{AUTH_BASE}login/"
 LOGIN = AUTH_LOGIN
@@ -9,6 +10,7 @@ INVENTORY_BASE = "/api/inventory/"
 PRODUCTS = f"{INVENTORY_BASE}products/"
 PRODUCTS_SUMMARY = f"{PRODUCTS}summary/"
 PRODUCTS_LOW_STOCK = f"{PRODUCTS}low_stock/"
+PRODUCTS_OUT_OF_STOCK = f"{PRODUCTS}out_of_stock/"
 MOVEMENTS = f"{INVENTORY_BASE}movements/"
 CATEGORIES = f"{INVENTORY_BASE}categories/"
 SUPPLIERS = f"{INVENTORY_BASE}suppliers/"

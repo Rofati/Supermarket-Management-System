@@ -5,7 +5,6 @@ from .models import Category, Supplier, Product, StockMovement
 
 
 class CategorySerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Category
         fields = [
@@ -16,7 +15,6 @@ class CategorySerializer(serializers.ModelSerializer):
 
 
 class SupplierSerializer(serializers.ModelSerializer):
-
     class Meta:
         model = Supplier
         fields = [
@@ -30,15 +28,14 @@ class SupplierSerializer(serializers.ModelSerializer):
 
 
 class ProductSerializer(serializers.ModelSerializer):
-
     category_name = serializers.CharField(
         source="category.name",
-        read_only=True
+        read_only=True,
     )
 
     supplier_name = serializers.CharField(
         source="supplier.name",
-        read_only=True
+        read_only=True,
     )
 
     is_low_stock = serializers.ReadOnlyField()
@@ -56,6 +53,9 @@ class ProductSerializer(serializers.ModelSerializer):
             "supplier_name",
             "purchase_price",
             "selling_price",
+            "tax_category",
+            "tax_rate",
+            "price_includes_tax",
             "current_stock",
             "reorder_level",
             "unit",
@@ -73,7 +73,7 @@ class ProductSerializer(serializers.ModelSerializer):
     def get_fields(self):
         fields = super().get_fields()
 
-        # Opening stock can only be entered when creating a product.
+        # Opening stock can be entered when creating a product.
         # Subsequent stock changes must go through Inventory.
         if self.instance is not None:
             fields["current_stock"].read_only = True
@@ -82,20 +82,19 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class StockMovementSerializer(serializers.ModelSerializer):
-
     product_name = serializers.CharField(
         source="product.name",
-        read_only=True
+        read_only=True,
     )
 
     product_barcode = serializers.CharField(
         source="product.barcode",
-        read_only=True
+        read_only=True,
     )
 
     product_unit = serializers.CharField(
         source="product.unit",
-        read_only=True
+        read_only=True,
     )
 
     class Meta:

@@ -1,4 +1,3 @@
-
 """
 Django settings for RA Supermarket Management System.
 """
@@ -94,6 +93,7 @@ INSTALLED_APPS = [
     "purchasing",
     "finance",
     "employees",
+    "mpesa.apps.MpesaConfig",
 ]
 
 
@@ -187,14 +187,10 @@ AUTH_PASSWORD_VALIDATORS = [
 
 LANGUAGE_CODE = "en-us"
 
-# RA Supermarket operates on East Africa Time.
 TIME_ZONE = "Africa/Nairobi"
 
 USE_I18N = True
 
-# Keep timezone-aware timestamps.
-# Django stores timestamps in UTC and converts them to Nairobi
-# time when using timezone.localtime().
 USE_TZ = True
 
 

@@ -21,7 +21,12 @@ from PySide6.QtWidgets import (
 
 import endpoints
 from api_client import APIError, api_client
-from async_helpers import BatchTracker, BusyLock, RequestGuard, handle_api_error
+from async_helpers import (
+    BatchTracker,
+    BusyLock,
+    RequestGuard,
+    handle_api_error,
+)
 from formatters import (
     extract_results,
     format_currency,
@@ -53,6 +58,7 @@ class _TablePaginationBar(QFrame):
 
     def __init__(self, page_size=DEFAULT_PAGE_SIZE, parent=None):
         super().__init__(parent)
+
         self.page_size = page_size
         self.current_page = 1
         self.total_pages = 1
@@ -128,6 +134,7 @@ class _TablePaginationBar(QFrame):
             total = int(data.get("count") or 0)
             has_next = bool(data.get("next"))
             has_prev = bool(data.get("previous"))
+
             effective_size = self.page_size
 
             if has_next and item_count > 0:
@@ -162,12 +169,14 @@ class _TablePaginationBar(QFrame):
         self.page_label.setText(
             f"Page {self.current_page} of {total_pages}"
         )
+
         self.prev_button.setEnabled(
             has_prev and self.current_page > 1
         )
         self.next_button.setEnabled(
             has_next and self.current_page < total_pages
         )
+
         self.setVisible(True)
 
     def _go_prev(self):
@@ -189,6 +198,7 @@ class InventoryPage(QWidget):
 
         self.token = token
         self.username = username
+
         self.products = []
         self.product_lookup = {}
         self._product_combos = []
@@ -196,11 +206,14 @@ class InventoryPage(QWidget):
         self._stock_page = 1
         self._low_stock_page = 1
         self._movements_page = 1
+
         self._low_stock_filter_active = False
+        self._out_of_stock_filter_active = False
 
         self._stock_guard = RequestGuard()
         self._low_stock_guard = RequestGuard()
         self._movements_guard = RequestGuard()
+
         self._submit_lock = BusyLock()
 
         self.setObjectName("pageRoot")
@@ -262,7 +275,7 @@ class InventoryPage(QWidget):
                 "OUT OF STOCK",
                 "0",
                 "#DC2626",
-                self.show_low_stock_only,
+                self.show_out_of_stock_only,
             ),
             (
                 "stock_valuation_value",
@@ -369,6 +382,7 @@ class InventoryPage(QWidget):
             placeholder=placeholder,
             delay_ms=300,
         )
+
         search_input.search_triggered.connect(
             lambda _q: on_search()
         )
@@ -386,10 +400,6 @@ class InventoryPage(QWidget):
         return search_layout, search_input, search_button
 
     def _configure_inventory_table(self, table):
-        """
-        Configure professional inventory table styling
-        and consistent header/body alignment.
-        """
         header = table.horizontalHeader()
 
         header.setDefaultAlignment(
@@ -404,7 +414,6 @@ class InventoryPage(QWidget):
         header.setStretchLastSection(True)
         header.setMinimumSectionSize(72)
 
-        # Professional RA Supermarket table header
         header.setStyleSheet("""
             QHeaderView::section {
                 background-color: #14243D;
@@ -496,10 +505,10 @@ class InventoryPage(QWidget):
 
         header_row = QHBoxLayout()
 
-        description = QLabel(
+        self.filtered_stock_description = QLabel(
             "Products that have fallen at or below their reorder level."
         )
-        description.setObjectName("muted")
+        self.filtered_stock_description.setObjectName("muted")
 
         view_all_btn = QPushButton("View All Stock")
         view_all_btn.setCursor(
@@ -507,7 +516,7 @@ class InventoryPage(QWidget):
         )
         view_all_btn.clicked.connect(self._show_all_stock)
 
-        header_row.addWidget(description)
+        header_row.addWidget(self.filtered_stock_description)
         header_row.addStretch()
         header_row.addWidget(view_all_btn)
 
@@ -526,9 +535,7 @@ class InventoryPage(QWidget):
             sortable=True,
         )
 
-        self._configure_inventory_table(
-            self.low_stock_table
-        )
+        self._configure_inventory_table(self.low_stock_table)
 
         self.low_stock_empty = EmptyStateOverlay(
             self.low_stock_table,
@@ -588,23 +595,16 @@ class InventoryPage(QWidget):
         quantity_spin.setValue(1)
 
         reference_input = QLineEdit()
-        reference_input.setPlaceholderText(
-            ref_placeholder
-        )
+        reference_input.setPlaceholderText(ref_placeholder)
 
         notes_input = QTextEdit()
         notes_input.setMaximumHeight(110)
-        notes_input.setPlaceholderText(
-            notes_placeholder
-        )
+        notes_input.setPlaceholderText(notes_placeholder)
 
         form.addRow("Select Product:", product_combo)
 
         if action_combo is not None:
-            form.addRow(
-                "Adjustment Type:",
-                action_combo,
-            )
+            form.addRow("Adjustment Type:", action_combo)
 
         form.addRow("Quantity:", quantity_spin)
         form.addRow("Reference:", reference_input)
@@ -668,9 +668,7 @@ class InventoryPage(QWidget):
             sortable=True,
         )
 
-        self._configure_inventory_table(
-            self.movements_table
-        )
+        self._configure_inventory_table(self.movements_table)
 
         self.movements_empty = EmptyStateOverlay(
             self.movements_table,
@@ -703,27 +701,64 @@ class InventoryPage(QWidget):
     def show_low_stock_only(self):
         self.set_low_stock_filter(True)
 
-    def set_low_stock_filter(self, low_stock_only=True):
+    def show_out_of_stock_only(self):
+        self.set_low_stock_filter(
+            True,
+            out_of_stock_only=True,
+        )
+
+    def set_low_stock_filter(
+        self,
+        low_stock_only=True,
+        out_of_stock_only=False,
+    ):
         """
-        Called by DashboardWindow when clicking the LOW STOCK ITEMS card.
+        Supports dashboard shortcuts for low-stock and
+        out-of-stock products.
         """
 
-        self._low_stock_filter_active = bool(
-            low_stock_only
+        self._low_stock_filter_active = bool(low_stock_only)
+        self._out_of_stock_filter_active = bool(
+            low_stock_only and out_of_stock_only
         )
 
         if self._low_stock_filter_active:
             self._low_stock_page = 1
-            self.tabs.setCurrentIndex(
-                self.LOW_STOCK_TAB_INDEX
-            )
-            self.load_inventory()
+
+            if self._out_of_stock_filter_active:
+                self.tabs.setTabText(
+                    self.LOW_STOCK_TAB_INDEX,
+                    "Out of Stock",
+                )
+                self.filtered_stock_description.setText(
+                    "Products with no available stock."
+                )
+                self.low_stock_empty.set_visible_for_count(
+                    0,
+                    title="No out-of-stock products",
+                    subtitle=(
+                        "All active products currently have stock available."
+                    ),
+                )
+            else:
+                self.tabs.setTabText(
+                    self.LOW_STOCK_TAB_INDEX,
+                    "Low Stock",
+                )
+                self.filtered_stock_description.setText(
+                    "Products above zero stock but at or below their reorder level."
+                )
+
+            self.tabs.setCurrentIndex(self.LOW_STOCK_TAB_INDEX)
+            self.load_low_stock(is_batch=False)
 
         else:
-            self._stock_page = 1
-            self.tabs.setCurrentIndex(
-                self.STOCK_TAB_INDEX
+            self.tabs.setTabText(
+                self.LOW_STOCK_TAB_INDEX,
+                "Low Stock",
             )
+            self._stock_page = 1
+            self.tabs.setCurrentIndex(self.STOCK_TAB_INDEX)
             self.load_stock(is_batch=False)
 
     def _on_stock_search(self):
@@ -796,9 +831,7 @@ class InventoryPage(QWidget):
         )
 
         self.stock_valuation_value.setText(
-            format_currency(
-                data.get("stock_valuation", 0)
-            )
+            format_currency(data.get("stock_valuation", 0))
         )
 
     def load_stock(self, is_batch=False):
@@ -812,7 +845,7 @@ class InventoryPage(QWidget):
         search = self.stock_search.text().strip()
 
         params = {
-            "page": self._stock_page
+            "page": self._stock_page,
         }
 
         if search:
@@ -821,7 +854,6 @@ class InventoryPage(QWidget):
         def on_finished():
             if is_batch:
                 self._batch.end()
-
             elif self._stock_guard.is_current(generation):
                 self.stock_search_button.setEnabled(True)
 
@@ -863,12 +895,8 @@ class InventoryPage(QWidget):
                 product.get("name", ""),
                 product.get("barcode") or "-",
                 product.get("category_name", "-"),
-                format_qty(
-                    product.get("current_stock", 0)
-                ),
-                format_qty(
-                    product.get("reorder_level", 0)
-                ),
+                format_qty(product.get("current_stock", 0)),
+                format_qty(product.get("reorder_level", 0)),
                 product.get("unit", "pcs"),
                 make_table_item(
                     status_text,
@@ -913,10 +941,16 @@ class InventoryPage(QWidget):
         if is_batch:
             self._batch.begin()
 
+        endpoint = (
+            endpoints.PRODUCTS_OUT_OF_STOCK
+            if self._out_of_stock_filter_active
+            else endpoints.PRODUCTS_LOW_STOCK
+        )
+
         api_client.get(
-            endpoints.PRODUCTS_LOW_STOCK,
+            endpoint,
             params={
-                "page": self._low_stock_page
+                "page": self._low_stock_page,
             },
             timeout=15,
             owner=self,
@@ -927,7 +961,11 @@ class InventoryPage(QWidget):
             on_error=lambda err: self._on_guarded_error(
                 self._low_stock_guard,
                 generation,
-                "Unable to load low-stock products",
+                (
+                    "Unable to load out-of-stock products"
+                    if self._out_of_stock_filter_active
+                    else "Unable to load low-stock products"
+                ),
                 err,
                 is_batch=is_batch,
             ),
@@ -948,12 +986,8 @@ class InventoryPage(QWidget):
                 product.get("name", ""),
                 product.get("barcode") or "-",
                 product.get("category_name", "-"),
-                format_qty(
-                    product.get("current_stock", 0)
-                ),
-                format_qty(
-                    product.get("reorder_level", 0)
-                ),
+                format_qty(product.get("current_stock", 0)),
+                format_qty(product.get("reorder_level", 0)),
                 product.get("unit", "pcs"),
             ]
             for product in items
@@ -966,13 +1000,28 @@ class InventoryPage(QWidget):
             row_data=items,
         )
 
+        is_out_of_stock = self._out_of_stock_filter_active
+
+        if is_out_of_stock:
+            title = (
+                "No matching out-of-stock products"
+                if not items and self._low_stock_page > 1
+                else "No out-of-stock products"
+            )
+            subtitle = (
+                "There are no active products with zero stock."
+            )
+        else:
+            title = "All stock levels are healthy"
+            subtitle = (
+                "No products are currently above zero stock "
+                "and at or below their reorder level."
+            )
+
         self.low_stock_empty.set_visible_for_count(
             len(items),
-            title="All stock levels are healthy",
-            subtitle=(
-                "No products are currently at or below "
-                "their reorder level."
-            ),
+            title=title,
+            subtitle=subtitle,
         )
 
         self.low_stock_pagination.update_from_response(
@@ -992,7 +1041,7 @@ class InventoryPage(QWidget):
         search = self.movement_search.text().strip()
 
         params = {
-            "page": self._movements_page
+            "page": self._movements_page,
         }
 
         if search:
@@ -1001,7 +1050,6 @@ class InventoryPage(QWidget):
         def on_finished():
             if is_batch:
                 self._batch.end()
-
             elif self._movements_guard.is_current(generation):
                 self.movement_search_button.setEnabled(True)
 
@@ -1032,9 +1080,7 @@ class InventoryPage(QWidget):
 
         rows = [
             [
-                format_timestamp(
-                    movement.get("created_at")
-                ),
+                format_timestamp(movement.get("created_at")),
                 movement.get("product_name", "-"),
                 movement.get("product_barcode") or "-",
                 movement.get("movement_type", ""),

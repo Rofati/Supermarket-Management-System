@@ -1,4 +1,3 @@
-
 from datetime import date, datetime, timedelta
 import importlib
 import inspect
@@ -113,12 +112,6 @@ def _parse_local_date(raw_value):
 
 
 def _sale_product_names(sale):
-    """
-    Return a readable product summary for a sale.
-
-    Supports the common nested representations returned by sale serializers:
-    items, sale_items, lines, products, and product-name summary fields.
-    """
     if not isinstance(sale, dict):
         return "Product details unavailable"
 
@@ -127,6 +120,7 @@ def _sale_product_names(sale):
         or sale.get("products_summary")
         or sale.get("product_summary")
     )
+
     if isinstance(direct_names, str) and direct_names.strip():
         return direct_names.strip()
 
@@ -139,7 +133,11 @@ def _sale_product_names(sale):
     )
 
     if isinstance(line_items, dict):
-        line_items = line_items.get("results") or line_items.get("items") or []
+        line_items = (
+            line_items.get("results")
+            or line_items.get("items")
+            or []
+        )
 
     names = []
 
@@ -148,8 +146,10 @@ def _sale_product_names(sale):
             if isinstance(line, str):
                 name = line.strip()
                 quantity = None
+
             elif isinstance(line, dict):
                 product = line.get("product")
+
                 if isinstance(product, dict):
                     name = (
                         product.get("name")
@@ -168,15 +168,18 @@ def _sale_product_names(sale):
                     or line.get("title")
                     or name
                 )
+
                 quantity = (
                     line.get("quantity")
                     or line.get("qty")
                     or line.get("sold_quantity")
                 )
+
             else:
                 continue
 
             name = str(name or "").strip()
+
             if not name:
                 continue
 
@@ -373,7 +376,7 @@ class DashboardWindow(QWidget):
             "0",
             "Registered products",
             "Products",
-            None,
+            "#7C3AED",
         ),
         (
             "low_stock",
@@ -404,6 +407,7 @@ class DashboardWindow(QWidget):
         super().__init__(parent)
 
         self.user_data = user_data or {}
+
         if self.user_data:
             api_client.set_session(self.user_data)
 
@@ -461,12 +465,14 @@ class DashboardWindow(QWidget):
 
     def create_menu_icon(self, name):
         svg_body = self.MENU_ICONS.get(name)
+
         if not svg_body:
             return QIcon()
 
         svg_bytes = QByteArray(
             SVG_TEMPLATE.format(body=svg_body).encode("utf-8")
         )
+
         renderer = QSvgRenderer(svg_bytes)
 
         pixmap = QPixmap(24, 24)
@@ -496,6 +502,7 @@ class DashboardWindow(QWidget):
 
             logo_label = QLabel()
             logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
             logo_label.setPixmap(
                 logo_pixmap.scaled(
                     34,
@@ -522,6 +529,7 @@ class DashboardWindow(QWidget):
         brand_text_layout.addWidget(subtitle)
 
         brand_header.addLayout(brand_text_layout, 1)
+
         return brand_header
 
     def setup_ui(self):
@@ -537,15 +545,16 @@ class DashboardWindow(QWidget):
 
         sidebar_layout = QVBoxLayout(self.sidebar)
         sidebar_layout.setContentsMargins(15, 18, 15, 16)
-        sidebar_layout.setSpacing(4)
+        sidebar_layout.setSpacing(5)
 
         sidebar_layout.addLayout(self._build_sidebar_brand())
-        sidebar_layout.addSpacing(16)
+        sidebar_layout.addSpacing(22)
 
-        menu_label = QLabel("MAIN MENU")
+        menu_label = QLabel("WORKSPACE")
         menu_label.setObjectName("menuLabel")
+
         sidebar_layout.addWidget(menu_label)
-        sidebar_layout.addSpacing(4)
+        sidebar_layout.addSpacing(7)
 
         for item in self.MENU_ITEMS:
             if item not in self.allowed_pages:
@@ -554,9 +563,9 @@ class DashboardWindow(QWidget):
             button = QPushButton(item)
             button.setObjectName("menuButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setMinimumHeight(38)
+            button.setMinimumHeight(40)
             button.setIcon(self.create_menu_icon(item))
-            button.setIconSize(QSize(20, 20))
+            button.setIconSize(QSize(19, 19))
 
             button.clicked.connect(
                 lambda checked=False, name=item: self.navigate(name)
@@ -570,15 +579,18 @@ class DashboardWindow(QWidget):
         separator = QFrame()
         separator.setObjectName("sidebarSeparator")
         separator.setFrameShape(QFrame.Shape.HLine)
+
         sidebar_layout.addWidget(separator)
 
-        user_caption = QLabel("LOGGED IN AS")
+        user_caption = QLabel("SIGNED IN AS")
         user_caption.setObjectName("userCaption")
+
         sidebar_layout.addWidget(user_caption)
 
         username_label = QLabel(self.username)
         username_label.setObjectName("usernameLabel")
         username_label.setWordWrap(True)
+
         sidebar_layout.addWidget(username_label)
 
         if self._has_explicit_role_info():
@@ -591,7 +603,7 @@ class DashboardWindow(QWidget):
         logout_button.setCursor(Qt.CursorShape.PointingHandCursor)
         logout_button.clicked.connect(self.logout)
 
-        sidebar_layout.addSpacing(8)
+        sidebar_layout.addSpacing(10)
         sidebar_layout.addWidget(logout_button)
 
         self.content_area = QFrame()
@@ -599,7 +611,7 @@ class DashboardWindow(QWidget):
 
         self.content_layout = QVBoxLayout(self.content_area)
         self.content_layout.setContentsMargins(28, 22, 28, 22)
-        self.content_layout.setSpacing(12)
+        self.content_layout.setSpacing(10)
 
         self.page_title = QLabel("Overview")
         self.page_title.setObjectName("pageTitle")
@@ -615,6 +627,7 @@ class DashboardWindow(QWidget):
 
         self.stack = QStackedWidget()
         self.stack.setObjectName("pageStack")
+
         self.content_layout.addWidget(self.stack, 1)
 
         main_layout.addWidget(self.sidebar)
@@ -625,24 +638,13 @@ class DashboardWindow(QWidget):
         card.setObjectName("card")
         card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
-        card.setStyleSheet(
-            "QFrame#card {"
-            "  background-color: #FFFFFF;"
-            "  border: 1px solid #D8E1EC;"
-            "  border-radius: 14px;"
-            "}"
-            "QLabel {"
-            "  background-color: transparent;"
-            "  border: none;"
-            "}"
-        )
-
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(18, 16, 18, 16)
-        card_layout.setSpacing(12)
+        card_layout.setContentsMargins(20, 18, 20, 18)
+        card_layout.setSpacing(13)
 
         title_label = QLabel(title)
         title_label.setObjectName("sectionTitle")
+
         card_layout.addWidget(title_label)
 
         if body_text:
@@ -652,6 +654,59 @@ class DashboardWindow(QWidget):
 
         return card, card_layout
 
+    def _create_welcome_banner(self):
+        banner = QFrame()
+        banner.setObjectName("welcomeBanner")
+        banner.setMinimumHeight(92)
+
+        banner_layout = QHBoxLayout(banner)
+        banner_layout.setContentsMargins(22, 18, 22, 18)
+        banner_layout.setSpacing(16)
+
+        welcome_text_layout = QVBoxLayout()
+        welcome_text_layout.setContentsMargins(0, 0, 0, 0)
+        welcome_text_layout.setSpacing(6)
+
+        display_name = str(self.username or "User").strip()
+
+        welcome_title = QLabel(f"Welcome back, {display_name}")
+        welcome_title.setObjectName("welcomeTitle")
+        welcome_title.setWordWrap(True)
+
+        welcome_subtitle = QLabel(
+            "Here is your store performance at a glance."
+        )
+        welcome_subtitle.setObjectName("welcomeSubtitle")
+        welcome_subtitle.setWordWrap(True)
+
+        welcome_text_layout.addWidget(welcome_title)
+        welcome_text_layout.addWidget(welcome_subtitle)
+
+        date_container = QFrame()
+        date_container.setObjectName("welcomeDateContainer")
+
+        date_layout = QVBoxLayout(date_container)
+        date_layout.setContentsMargins(14, 9, 14, 9)
+        date_layout.setSpacing(3)
+
+        today = date.today()
+
+        date_label = QLabel(today.strftime("%A, %d %B"))
+        date_label.setObjectName("welcomeDate")
+        date_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+
+        year_label = QLabel(today.strftime("%Y"))
+        year_label.setObjectName("welcomeYear")
+        year_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+
+        date_layout.addWidget(date_label)
+        date_layout.addWidget(year_label)
+
+        banner_layout.addLayout(welcome_text_layout, 1)
+        banner_layout.addWidget(date_container)
+
+        return banner
+
     def _open_low_stock_inventory(self):
         self.navigate("Inventory", low_stock_only=True)
 
@@ -659,34 +714,30 @@ class DashboardWindow(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+
         scroll.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
+
         scroll.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
-        scroll.setStyleSheet(
-            "QScrollArea {"
-            " background-color: #EEF2F6;"
-            " border: none;"
-            "}"
-        )
-        scroll.viewport().setStyleSheet(
-            "background-color: #EEF2F6;"
-        )
+
+        scroll.setObjectName("overviewScroll")
 
         page = QWidget()
         page.setObjectName("pageRoot")
-        page.setStyleSheet(
-            "QWidget#pageRoot { background-color: #EEF2F6; }"
-        )
 
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 10, 6, 12)
-        layout.setSpacing(14)
+        layout.setContentsMargins(0, 8, 6, 12)
+        layout.setSpacing(16)
+
+        layout.addWidget(self._create_welcome_banner())
 
         self.overview_cards_layout = QGridLayout()
-        self.overview_cards_layout.setSpacing(14)
+        self.overview_cards_layout.setContentsMargins(0, 0, 0, 0)
+        self.overview_cards_layout.setHorizontalSpacing(14)
+        self.overview_cards_layout.setVerticalSpacing(14)
 
         for key, title, value, description, target, accent in (
             self.OVERVIEW_CARDS
@@ -723,36 +774,22 @@ class DashboardWindow(QWidget):
             card_name = card.objectName() or "statCard"
             card.setObjectName(card_name)
 
-            card.setStyleSheet(
-                f"QFrame#{card_name} {{"
-                "  background-color: #FFFFFF;"
-                "  border: 1px solid #D8E1EC;"
-                "  border-radius: 14px;"
-                "}"
-                f"QFrame#{card_name}:hover {{"
-                "  border: 1px solid #93C5FD;"
-                "  background-color: #F8FBFF;"
-                "}"
-                "QLabel {"
-                "  background-color: transparent;"
-                "  border: none;"
-                "}"
-            )
-
             self.stat_labels[key] = value_label
             self.overview_cards.append(card)
 
         layout.addLayout(self.overview_cards_layout)
 
         sales_card, sales_layout = self._create_overview_card(
-            "Sales Overview (Last 7 Days)"
+            "Sales Performance"
         )
+
+        sales_card.setObjectName("salesPerformanceCard")
 
         chart_cls = _load_sales_chart_class()
 
         if chart_cls is not None:
             self.sales_chart = chart_cls(parent=sales_card)
-            self.sales_chart.setMinimumHeight(190)
+            self.sales_chart.setMinimumHeight(210)
 
             if (
                 hasattr(self.sales_chart, "bar_clicked")
@@ -763,12 +800,14 @@ class DashboardWindow(QWidget):
                 )
 
             sales_layout.addWidget(self.sales_chart)
+
         else:
             placeholder = QLabel(
                 "Sales performance and trends will appear here."
             )
             placeholder.setObjectName("muted")
             placeholder.setWordWrap(True)
+
             sales_layout.addWidget(placeholder)
 
         layout.addWidget(sales_card)
@@ -778,7 +817,9 @@ class DashboardWindow(QWidget):
         )
 
         self.quick_actions_layout = QGridLayout()
-        self.quick_actions_layout.setSpacing(10)
+        self.quick_actions_layout.setContentsMargins(0, 0, 0, 0)
+        self.quick_actions_layout.setHorizontalSpacing(10)
+        self.quick_actions_layout.setVerticalSpacing(10)
 
         for text, page_name in self.QUICK_ACTIONS:
             if page_name not in self.allowed_pages:
@@ -787,7 +828,7 @@ class DashboardWindow(QWidget):
             button = QPushButton(text)
             button.setObjectName("quickActionButton")
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setMinimumHeight(42)
+            button.setMinimumHeight(46)
 
             button.clicked.connect(
                 lambda checked=False, name=page_name: self.navigate(name)
@@ -811,32 +852,31 @@ class DashboardWindow(QWidget):
                 3: QHeaderView.ResizeMode.Fixed,
                 4: QHeaderView.ResizeMode.Fixed,
             },
-            row_height=44,
+            row_height=46,
         )
 
         activity_header = self.activity_table.horizontalHeader()
 
-        # Product uses the remaining available width.
         activity_header.setSectionResizeMode(
             0,
             QHeaderView.ResizeMode.Stretch,
         )
 
-        # Cashier adjusts to the displayed username.
         activity_header.setSectionResizeMode(
             1,
             QHeaderView.ResizeMode.ResizeToContents,
         )
 
-        # Keep financial and status columns at consistent widths.
         activity_header.setSectionResizeMode(
             2,
             QHeaderView.ResizeMode.Fixed,
         )
+
         activity_header.setSectionResizeMode(
             3,
             QHeaderView.ResizeMode.Fixed,
         )
+
         activity_header.setSectionResizeMode(
             4,
             QHeaderView.ResizeMode.Fixed,
@@ -851,7 +891,6 @@ class DashboardWindow(QWidget):
             Qt.AlignmentFlag.AlignVCenter
         )
 
-        # Align each heading with its corresponding table content.
         header_alignments = {
             0: LEFT_ALIGN,
             1: LEFT_ALIGN,
@@ -862,6 +901,7 @@ class DashboardWindow(QWidget):
 
         for column, alignment in header_alignments.items():
             header_item = self.activity_table.horizontalHeaderItem(column)
+
             if header_item is not None:
                 header_item.setTextAlignment(alignment)
 
@@ -869,10 +909,12 @@ class DashboardWindow(QWidget):
         self.activity_table.setAlternatingRowColors(True)
         self.activity_table.setShowGrid(False)
         self.activity_table.setWordWrap(False)
-        self.activity_table.setMinimumHeight(190)
+        self.activity_table.setMinimumHeight(205)
+
         self.activity_table.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
+
         self.activity_table.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
@@ -884,6 +926,7 @@ class DashboardWindow(QWidget):
                 "Completed POS transactions will appear here automatically."
             ),
         )
+
         self.activity_empty.show_empty()
 
         activity_layout.addWidget(self.activity_table)
@@ -894,12 +937,14 @@ class DashboardWindow(QWidget):
         scroll.setWidget(page)
 
         self._update_overview_layouts()
+
         return scroll
 
     def _clear_grid_layout(self, grid_layout):
         while grid_layout.count():
             item = grid_layout.takeAt(0)
             widget = item.widget()
+
             if widget is not None:
                 widget.setParent(None)
 
@@ -915,23 +960,29 @@ class DashboardWindow(QWidget):
             self.content_area.width() - 80,
         )
 
-        card_columns = 2 if content_width >= 700 else 1
+        if content_width >= 1350:
+            card_columns = 4
+        elif content_width >= 700:
+            card_columns = 2
+        else:
+            card_columns = 1
 
         self._clear_grid_layout(self.overview_cards_layout)
 
         for index, card in enumerate(self.overview_cards):
             row = index // card_columns
             column = index % card_columns
+
             self.overview_cards_layout.addWidget(
                 card,
                 row,
                 column,
             )
 
-        for column in range(max(2, card_columns)):
+        for column in range(card_columns):
             self.overview_cards_layout.setColumnStretch(column, 1)
 
-        if content_width >= 950:
+        if content_width >= 1050:
             action_columns = 4
         elif content_width >= 570:
             action_columns = 2
@@ -943,13 +994,14 @@ class DashboardWindow(QWidget):
         for index, button in enumerate(self.quick_action_buttons):
             row = index // action_columns
             column = index % action_columns
+
             self.quick_actions_layout.addWidget(
                 button,
                 row,
                 column,
             )
 
-        for column in range(max(1, action_columns)):
+        for column in range(action_columns):
             self.quick_actions_layout.setColumnStretch(column, 1)
 
     def resizeEvent(self, event):
@@ -958,11 +1010,13 @@ class DashboardWindow(QWidget):
         width = self.width()
 
         if width < 1050:
-            sidebar_width = 205
-            margins = (16, 16, 16, 16)
+            sidebar_width = 195
+            margins = (16, 15, 16, 15)
+
         elif width < 1250:
-            sidebar_width = 220
+            sidebar_width = 215
             margins = (20, 18, 20, 18)
+
         else:
             sidebar_width = 245
             margins = (28, 22, 28, 22)
@@ -1064,14 +1118,17 @@ class DashboardWindow(QWidget):
             )
         ):
             self._server_today_sales_received = True
+
             val = data.get(
                 "today_sales",
                 data.get("total_sales", 0),
             )
+
             updates["total_sales"] = format_currency(val)
 
         for key, text in updates.items():
             label = self.stat_labels.get(key)
+
             if label is not None:
                 label.setText(text)
 
@@ -1096,6 +1153,7 @@ class DashboardWindow(QWidget):
         )
 
         label = self.stat_labels.get("total_sales")
+
         if label is not None:
             label.setText(format_currency(val))
 
@@ -1175,6 +1233,7 @@ class DashboardWindow(QWidget):
                 or sale.get("cashier")
                 or "-"
             )
+
             if isinstance(cashier, dict):
                 cashier = (
                     cashier.get("full_name")
@@ -1203,10 +1262,12 @@ class DashboardWindow(QWidget):
 
             if len(visible_sales) < 10:
                 product_text = _sale_product_names(sale)
+
                 product_item = make_table_item(
                     product_text,
                     bold=True,
                 )
+
                 product_item.setToolTip(product_text)
                 product_item.setTextAlignment(LEFT_ALIGN)
 
@@ -1217,11 +1278,13 @@ class DashboardWindow(QWidget):
                     format_currency(total_val),
                     align=RIGHT_ALIGN,
                 )
+
                 total_item.setTextAlignment(RIGHT_ALIGN)
 
                 date_item = make_table_item(
                     format_timestamp(created)
                 )
+
                 date_item.setTextAlignment(LEFT_ALIGN)
 
                 rows.append(
@@ -1237,6 +1300,7 @@ class DashboardWindow(QWidget):
                 statuses.append(
                     (status_text, status_color)
                 )
+
                 visible_sales.append(sale)
 
             if raw_status.upper() not in EXCLUDED_SALE_STATUSES:
@@ -1311,6 +1375,7 @@ class DashboardWindow(QWidget):
         description = QLabel(
             f"The {page_name} module will be available here."
         )
+
         description.setObjectName("muted")
         description.setWordWrap(True)
 
@@ -1546,109 +1611,128 @@ class DashboardWindow(QWidget):
 
     def apply_styles(self):
         self.setStyleSheet("""
-            QWidget#dashboardRoot, QFrame#contentArea {
-                background-color: #EEF2F6;
+            QWidget#dashboardRoot {
+                background-color: #F3F6FB;
+            }
+
+            QFrame#contentArea {
+                background-color: #F3F6FB;
+                border: none;
             }
 
             QFrame#sidebar {
-                background-color: #111D32;
+                background-color: #14233B;
+                border: none;
             }
 
             QFrame#sidebarLogoBadge {
                 background-color: #FFFFFF;
-                border-radius: 9px;
+                border: 1px solid #E2E8F0;
+                border-radius: 11px;
             }
 
             QLabel#brand {
                 color: #FFFFFF;
                 font-size: 15px;
-                font-weight: 700;
-                letter-spacing: 0.6px;
+                font-weight: 800;
+                letter-spacing: 0.5px;
             }
 
             QLabel#brandSubtitle {
-                color: #94A3B8;
+                color: #A8B8CE;
                 font-size: 9px;
-                letter-spacing: 1.4px;
+                font-weight: 600;
+                letter-spacing: 1.3px;
             }
 
             QLabel#menuLabel {
-                color: #94A3B8;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 1px;
+                color: #8FA3BE;
+                font-size: 9px;
+                font-weight: 800;
+                letter-spacing: 1.5px;
+                padding-left: 5px;
             }
 
             QPushButton#menuButton {
                 background-color: transparent;
-                color: #CBD5E1;
-                border: none;
-                border-radius: 7px;
+                color: #C5D1E1;
+                border: 1px solid transparent;
+                border-radius: 9px;
                 text-align: left;
                 padding-left: 12px;
-                font-size: 13px;
-                font-weight: 500;
+                padding-right: 8px;
+                font-size: 12px;
+                font-weight: 600;
             }
 
             QPushButton#menuButton:hover {
-                background-color: #263B59;
+                background-color: #263D5C;
                 color: #FFFFFF;
+                border: 1px solid #344D70;
             }
 
             QPushButton#menuButton[active="true"] {
                 background-color: #2563EB;
                 color: #FFFFFF;
+                border: 1px solid #3B82F6;
                 font-weight: 700;
             }
 
             QFrame#sidebarSeparator {
-                background-color: #334155;
+                background-color: #344761;
                 max-height: 1px;
                 border: none;
+                margin-top: 5px;
+                margin-bottom: 10px;
             }
 
             QLabel#userCaption {
-                color: #94A3B8;
+                color: #8FA3BE;
                 font-size: 9px;
-                font-weight: 700;
+                font-weight: 800;
+                letter-spacing: 1.2px;
             }
 
             QLabel#usernameLabel {
                 color: #FFFFFF;
-                font-size: 14px;
+                font-size: 13px;
                 font-weight: 700;
             }
 
             QLabel#roleBadge {
                 color: #93C5FD;
-                font-size: 10px;
-                font-weight: 700;
-                letter-spacing: 1px;
+                font-size: 9px;
+                font-weight: 800;
+                letter-spacing: 1.3px;
             }
 
             QPushButton#logoutButton {
-                background-color: #263B59;
-                color: #FFFFFF;
-                border: none;
-                border-radius: 7px;
-                padding: 11px;
-                font-size: 12px;
-                font-weight: 600;
-            }
-
-            QPushButton#logoutButton:hover {
-                background-color: #DC2626;
-            }
-
-            QLabel#pageTitle {
-                color: #172033;
-                font-size: 25px;
+                background-color: #263D5C;
+                color: #E2EAF4;
+                border: 1px solid #3A506D;
+                border-radius: 9px;
+                padding: 10px;
+                font-size: 11px;
                 font-weight: 700;
             }
 
+            QPushButton#logoutButton:hover {
+                background-color: #B91C1C;
+                border: 1px solid #DC2626;
+                color: #FFFFFF;
+            }
+
+            QLabel#pageTitle {
+                color: #172B46;
+                font-size: 24px;
+                font-weight: 800;
+                padding-bottom: 1px;
+            }
+
             QLabel#pageSubtitle {
-                color: #64748B;
-                font-size: 12px;
+                color: #7B8BA1;
+                font-size: 11px;
+                font-weight: 500;
             }
 
             QStackedWidget#pageStack {
@@ -1656,95 +1740,222 @@ class DashboardWindow(QWidget):
                 border: none;
             }
 
-            QFrame#card, QFrame#statCard {
-                background-color: #FFFFFF;
-                border: 1px solid #D8E1EC;
-                border-radius: 14px;
-            }
-
-            QFrame#card QLabel, QFrame#statCard QLabel {
+            QScrollArea#overviewScroll {
                 background-color: transparent;
                 border: none;
             }
 
-            QFrame#statCard:hover {
-                border: 1px solid #3B82F6;
-                background-color: #F8FAFC;
+            QWidget#pageRoot {
+                background-color: transparent;
             }
 
-            QLabel#sectionTitle {
-                color: #172033;
-                font-size: 14px;
-                font-weight: 700;
+            QFrame#welcomeBanner {
+                background-color: #FFFFFF;
+                border: 1px solid #DFE8F3;
+                border-left: 5px solid #2563EB;
+                border-radius: 13px;
             }
 
-            QLabel#statTitle {
-                color: #64748B;
-                font-size: 11px;
-                font-weight: 700;
-                letter-spacing: 0.5px;
-            }
-
-            QLabel#statValue {
-                color: #172033;
-                font-size: 24px;
+            QLabel#welcomeTitle {
+                color: #172B46;
+                font-size: 17px;
                 font-weight: 800;
             }
 
-            QLabel#statDescription, QLabel#muted {
-                color: #64748B;
-                font-size: 12px;
+            QLabel#welcomeSubtitle {
+                color: #718198;
+                font-size: 11px;
+                font-weight: 500;
+            }
+
+            QFrame#welcomeDateContainer {
+                background-color: #F2F6FC;
+                border: 1px solid #E4EBF5;
+                border-radius: 9px;
+            }
+
+            QLabel#welcomeDate {
+                color: #344B69;
+                font-size: 10px;
+                font-weight: 800;
+            }
+
+            QLabel#welcomeYear {
+                color: #8292A8;
+                font-size: 10px;
+                font-weight: 600;
+            }
+
+            QFrame#card,
+            QFrame#salesPerformanceCard {
+                background-color: #FFFFFF;
+                border: 1px solid #E1E8F0;
+                border-radius: 13px;
+            }
+
+            QFrame#card:hover,
+            QFrame#salesPerformanceCard:hover {
+                border: 1px solid #C9D8EB;
+            }
+
+            QFrame#card QLabel,
+            QFrame#salesPerformanceCard QLabel {
+                background-color: transparent;
+                border: none;
+            }
+
+            QFrame#statCard {
+                background-color: #FFFFFF;
+                border: 1px solid #E1E8F0;
+                border-radius: 13px;
+            }
+
+            QFrame#statCard:hover {
+                background-color: #FBFDFF;
+                border: 1px solid #93BDF5;
+            }
+
+            QFrame#statCard QLabel {
+                background-color: transparent;
+                border: none;
+            }
+
+            QLabel#sectionTitle {
+                color: #1B304D;
+                font-size: 14px;
+                font-weight: 800;
+                padding-bottom: 2px;
+            }
+
+            QLabel#statTitle {
+                color: #74849A;
+                font-size: 10px;
+                font-weight: 800;
+                letter-spacing: 0.6px;
+            }
+
+            QLabel#statValue {
+                color: #172B46;
+                font-size: 25px;
+                font-weight: 800;
+            }
+
+            QLabel#statDescription {
+                color: #8190A4;
+                font-size: 10px;
+                font-weight: 500;
+            }
+
+            QLabel#muted {
+                color: #718198;
+                font-size: 11px;
             }
 
             QTableWidget {
                 background-color: #FFFFFF;
-                border: 1px solid #E2E8F0;
-                border-radius: 8px;
-                gridline-color: #F1F5F9;
-            }
-
-            QTableWidget {
                 alternate-background-color: #F7FAFE;
-                color: #1E293B;
-                selection-background-color: #DBEAFE;
-                selection-color: #0F172A;
+                color: #263B56;
+                border: 1px solid #E3EAF2;
+                border-radius: 9px;
+                gridline-color: transparent;
+                selection-background-color: #E5EFFD;
+                selection-color: #17345C;
                 padding: 2px;
+                outline: none;
             }
 
             QTableWidget::item {
-                padding: 7px 10px;
+                padding: 8px 10px;
+                border: none;
                 border-bottom: 1px solid #EDF2F7;
             }
 
-            QHeaderView::section {
-                background-color: #EDF4FC;
-                color: #334155;
-                font-size: 11px;
-                font-weight: 700;
-                padding: 10px 12px;
-                border: none;
-                border-bottom: 1px solid #D8E4F2;
+            QTableWidget::item:selected {
+                background-color: #E5EFFD;
+                color: #17345C;
             }
 
-            QLabel#placeholderTitle {
-                color: #172033;
-                font-size: 26px;
-                font-weight: 700;
+            QHeaderView::section {
+                background-color: #EDF3FA;
+                color: #52657F;
+                font-size: 10px;
+                font-weight: 800;
+                padding: 12px 12px;
+                border: none;
+                border-bottom: 1px solid #DCE6F1;
+            }
+
+            QScrollBar:vertical {
+                background-color: #EDF2F7;
+                width: 9px;
+                margin: 2px;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:vertical {
+                background-color: #B8C7D9;
+                min-height: 25px;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:vertical:hover {
+                background-color: #8FA5BF;
+            }
+
+            QScrollBar::add-line:vertical,
+            QScrollBar::sub-line:vertical {
+                height: 0px;
+                border: none;
+            }
+
+            QScrollBar:horizontal {
+                background-color: #EDF2F7;
+                height: 9px;
+                margin: 2px;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:horizontal {
+                background-color: #B8C7D9;
+                min-width: 25px;
+                border-radius: 4px;
+            }
+
+            QScrollBar::handle:horizontal:hover {
+                background-color: #8FA5BF;
+            }
+
+            QScrollBar::add-line:horizontal,
+            QScrollBar::sub-line:horizontal {
+                width: 0px;
+                border: none;
             }
 
             QPushButton#quickActionButton {
-                background-color: #EFF6FF;
-                color: #2563EB;
-                border: 1px solid #C7DDF8;
+                background-color: #F0F6FF;
+                color: #2457A6;
+                border: 1px solid #D6E5F8;
                 border-radius: 9px;
-                padding: 11px 16px;
-                font-size: 12px;
+                padding: 12px 14px;
+                font-size: 11px;
                 font-weight: 700;
+                text-align: left;
             }
 
             QPushButton#quickActionButton:hover {
-                background-color: #1D4ED8;
+                background-color: #2563EB;
                 color: #FFFFFF;
+                border: 1px solid #2563EB;
+            }
+
+            QPushButton#quickActionButton:pressed {
+                background-color: #1D4ED8;
                 border: 1px solid #1D4ED8;
+            }
+
+            QLabel#placeholderTitle {
+                color: #172B46;
+                font-size: 25px;
+                font-weight: 800;
             }
         """)

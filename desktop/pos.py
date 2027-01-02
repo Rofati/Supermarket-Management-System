@@ -1,4 +1,3 @@
-
 from decimal import Decimal, InvalidOperation
 
 from PySide6.QtCore import (
@@ -320,7 +319,10 @@ class CheckoutDialog(QDialog):
         super().__init__(parent)
 
         self.sale_reference = sale_reference
-        self.balance = to_decimal(balance)
+        self.balance = to_decimal(balance).quantize(
+            Decimal("0.01")
+        )
+
         self.payment_payload = None
         self.cash_tendered = None
         self.change_due = Decimal("0.00")
@@ -340,6 +342,16 @@ class CheckoutDialog(QDialog):
                 font-size: 25px;
                 font-weight: 700;
             }
+            QLabel#changeDueTitle {
+                color: #64748B;
+                font-size: 11px;
+                font-weight: 700;
+            }
+            QLabel#changeDueValue {
+                color: #15803D;
+                font-size: 18px;
+                font-weight: 800;
+            }
         """)
 
         self.build_ui()
@@ -352,7 +364,9 @@ class CheckoutDialog(QDialog):
         heading = QLabel("Complete Customer Sale")
         heading.setObjectName("checkoutHeading")
 
-        subtitle = QLabel(f"Sale reference: {self.sale_reference}")
+        subtitle = QLabel(
+            f"Sale reference: {self.sale_reference}"
+        )
         subtitle.setObjectName("muted")
 
         layout.addWidget(heading)
@@ -368,11 +382,14 @@ class CheckoutDialog(QDialog):
         balance_caption = QLabel("OUTSTANDING BALANCE")
         balance_caption.setObjectName("balanceCaption")
 
-        balance_amount = QLabel(format_currency(self.balance))
+        balance_amount = QLabel(
+            format_currency(self.balance)
+        )
         balance_amount.setObjectName("balanceAmount")
 
         balance_layout.addWidget(balance_caption)
         balance_layout.addWidget(balance_amount)
+
         layout.addWidget(balance_card)
 
         form = QFormLayout()
@@ -387,47 +404,67 @@ class CheckoutDialog(QDialog):
 
         currency = settings_store.currency_symbol
 
-        self.amount_input = QLineEdit()
-        self.amount_input.setPlaceholderText("Enter amount to apply")
-        self.amount_input.setText(f"{self.balance:.2f}")
-
-        self.tendered_label = QLabel(f"Cash Tendered ({currency})")
-        self.tendered_input = QLineEdit()
-        self.tendered_input.setPlaceholderText(
-            "Optional: e.g. 1000.00"
+        self.amount_label = QLabel(
+            f"Cash Received ({currency})"
         )
 
-        self.reference_label = QLabel("Transaction Reference")
+        self.amount_input = QLineEdit()
+        self.amount_input.setPlaceholderText(
+            "Enter actual amount received"
+        )
+        self.amount_input.setClearButtonEnabled(True)
+
+        self.reference_label = QLabel(
+            "Transaction Reference"
+        )
+
         self.reference_input = QLineEdit()
         self.reference_input.setPlaceholderText(
-            "M-Pesa code or card ref (optional)"
+            "M-Pesa code or card reference"
         )
 
         form.addRow("Payment Method", self.method_combo)
-        form.addRow(f"Amount Applied ({currency})", self.amount_input)
-        form.addRow(self.tendered_label, self.tendered_input)
-        form.addRow(self.reference_label, self.reference_input)
+        form.addRow(
+            self.amount_label,
+            self.amount_input,
+        )
+        form.addRow(
+            self.reference_label,
+            self.reference_input,
+        )
+
         layout.addLayout(form)
 
         self.quick_cash_widget = QWidget()
-        quick_cash_layout = QHBoxLayout(self.quick_cash_widget)
+
+        quick_cash_layout = QHBoxLayout(
+            self.quick_cash_widget
+        )
         quick_cash_layout.setContentsMargins(0, 0, 0, 0)
         quick_cash_layout.setSpacing(6)
 
         exact_btn = QPushButton("Exact")
-        exact_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        exact_btn.clicked.connect(self._set_exact_cash)
+        exact_btn.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        exact_btn.clicked.connect(
+            self._set_exact_cash
+        )
+
         quick_cash_layout.addWidget(exact_btn)
 
-        for denom in (100, 200, 500, 1000, 2000):
-            if Decimal(denom) >= self.balance:
-                btn = QPushButton(f"{denom:,}")
-                btn.setCursor(Qt.CursorShape.PointingHandCursor)
-                btn.clicked.connect(
-                    lambda _checked=False, d=denom:
-                    self._set_tendered(d)
-                )
-                quick_cash_layout.addWidget(btn)
+        for denomination in (100, 200, 500, 1000, 2000):
+            btn = QPushButton(f"{denomination:,}")
+            btn.setCursor(
+                Qt.CursorShape.PointingHandCursor
+            )
+
+            btn.clicked.connect(
+                lambda _checked=False, amount=denomination:
+                self._set_cash_amount(amount)
+            )
+
+            quick_cash_layout.addWidget(btn)
 
         quick_cash_layout.addStretch()
         layout.addWidget(self.quick_cash_widget)
@@ -441,21 +478,25 @@ class CheckoutDialog(QDialog):
         change_title = QLabel("CHANGE DUE")
         change_title.setObjectName("changeDueTitle")
 
-        self.change_value_label = QLabel(format_currency(0))
-        self.change_value_label.setObjectName("changeDueValue")
+        self.change_value_label = QLabel(
+            format_currency(0)
+        )
+        self.change_value_label.setObjectName(
+            "changeDueValue"
+        )
 
         change_layout.addWidget(change_title)
         change_layout.addStretch()
-        change_layout.addWidget(self.change_value_label)
+        change_layout.addWidget(
+            self.change_value_label
+        )
+
         layout.addWidget(self.change_card)
 
-        hint = QLabel(
-            "For split payments, lower the Amount Applied to record a partial "
-            "payment, then click Complete Sale again for the remaining balance."
-        )
-        hint.setWordWrap(True)
-        hint.setObjectName("muted")
-        layout.addWidget(hint)
+        self.payment_hint = QLabel()
+        self.payment_hint.setWordWrap(True)
+        self.payment_hint.setObjectName("muted")
+        layout.addWidget(self.payment_hint)
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
@@ -467,130 +508,270 @@ class CheckoutDialog(QDialog):
         )
         self.pay_button.setObjectName("successButton")
         self.pay_button.setMinimumHeight(40)
-        self.pay_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pay_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
 
         cancel_button = buttons.button(
             QDialogButtonBox.StandardButton.Cancel
         )
         cancel_button.setText("Cancel")
         cancel_button.setMinimumHeight(40)
-        cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
 
         self.method_combo.currentTextChanged.connect(
             self._on_method_changed
         )
+
         self.amount_input.textChanged.connect(
             self._update_payment_state
         )
-        self.tendered_input.textChanged.connect(
-            self._update_payment_state
+
+        buttons.accepted.connect(
+            self._validate_and_accept
+        )
+        buttons.rejected.connect(self.reject)
+
+        self._on_method_changed(
+            self.method_combo.currentText()
         )
 
-        self._on_method_changed(self.method_combo.currentText())
-        self._update_payment_state()
-
-        buttons.accepted.connect(self._validate_and_accept)
-        buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def _set_exact_cash(self):
-        self.amount_input.setText(f"{self.balance:.2f}")
-        self.tendered_input.setText(f"{self.balance:.2f}")
-
-    def _set_tendered(self, amount):
-        self.tendered_input.setText(f"{Decimal(amount):.2f}")
-
-    def _on_method_changed(self, method):
-        is_cash = method == "CASH"
-
-        self.tendered_label.setVisible(is_cash)
-        self.tendered_input.setVisible(is_cash)
-        self.quick_cash_widget.setVisible(is_cash)
-        self.change_card.setVisible(is_cash)
-
-        if is_cash:
-            self.reference_input.setPlaceholderText("Optional note")
-        elif method == "MPESA":
-            self.reference_input.setPlaceholderText("e.g. SHK7A9B2C1")
-        else:
-            self.reference_input.setPlaceholderText(
-                "Card slip / approval code"
-            )
-
-        self._update_payment_state()
-
     def _parse_amount(self, text):
-        raw = text.strip().replace(",", "").replace(" ", "")
+        raw = (
+            text.strip()
+            .replace(",", "")
+            .replace(" ", "")
+        )
 
         if not raw:
             return None
 
         try:
-            return Decimal(raw)
-        except (InvalidOperation, TypeError, ValueError):
+            amount = Decimal(raw)
+
+            if not amount.is_finite():
+                return None
+
+            return amount
+
+        except (
+            InvalidOperation,
+            TypeError,
+            ValueError,
+        ):
             return None
 
-    def _update_payment_state(self, _value=None):
-        applied = (
-            self._parse_amount(self.amount_input.text())
-            or Decimal("0")
+    @staticmethod
+    def _money(amount):
+        return Decimal(amount).quantize(
+            Decimal("0.01")
         )
 
-        if applied >= self.balance - Decimal("0.009"):
-            self.pay_button.setText("Pay & Complete Sale")
-        else:
-            self.pay_button.setText("Record Partial Payment")
+    def _set_exact_cash(self):
+        self.amount_input.setText(
+            f"{self.balance:.2f}"
+        )
+        self.amount_input.setFocus()
 
-        if self.method_combo.currentText() == "CASH":
-            tendered = self._parse_amount(
-                self.tendered_input.text()
+    def _set_cash_amount(self, amount):
+        self.amount_input.setText(
+            f"{Decimal(amount):.2f}"
+        )
+        self.amount_input.setFocus()
+
+    def _on_method_changed(self, method):
+        is_cash = method == "CASH"
+
+        if is_cash:
+            self.amount_label.setText(
+                f"Cash Received ({settings_store.currency_symbol})"
             )
 
-            if tendered is not None and tendered >= applied:
-                change = (tendered - applied).quantize(
-                    Decimal("0.01")
-                )
-                self.change_value_label.setText(
-                    format_currency(change)
-                )
-                self.change_value_label.setStyleSheet("")
+            self.amount_input.setPlaceholderText(
+                "Enter actual cash received"
+            )
 
-            elif tendered is not None and tendered < applied:
-                shortfall = (applied - tendered).quantize(
-                    Decimal("0.01")
-                )
-                self.change_value_label.setText(
-                    f"Short {format_currency(shortfall)}"
-                )
-                self.change_value_label.setStyleSheet(
-                    "color: #DC2626;"
-                )
+            self.quick_cash_widget.setVisible(True)
+            self.change_card.setVisible(True)
 
-            else:
-                self.change_value_label.setText(format_currency(0))
-                self.change_value_label.setStyleSheet("")
+            self.reference_input.setPlaceholderText(
+                "Optional cash transaction note"
+            )
 
-    def _validate_and_accept(self):
-        parsed_applied = self._parse_amount(
+            self.payment_hint.setText(
+                "Enter the actual cash handed over by the "
+                "customer. The system calculates the amount "
+                "applied to the sale and any change due."
+            )
+
+        elif method == "MPESA":
+            self.amount_label.setText(
+                f"M-Pesa Amount Confirmed "
+                f"({settings_store.currency_symbol})"
+            )
+
+            self.amount_input.setPlaceholderText(
+                "Enter confirmed M-Pesa amount"
+            )
+
+            self.quick_cash_widget.setVisible(False)
+            self.change_card.setVisible(False)
+
+            self.reference_input.setPlaceholderText(
+                "M-Pesa transaction code (optional)"
+            )
+
+            self.payment_hint.setText(
+                "Enter the amount confirmed as received "
+                "through M-Pesa. Do not enter an unconfirmed "
+                "or merely promised payment."
+            )
+
+        else:
+            self.amount_label.setText(
+                f"Card Amount Confirmed "
+                f"({settings_store.currency_symbol})"
+            )
+
+            self.amount_input.setPlaceholderText(
+                "Enter confirmed card payment"
+            )
+
+            self.quick_cash_widget.setVisible(False)
+            self.change_card.setVisible(False)
+
+            self.reference_input.setPlaceholderText(
+                "Card slip / approval code (optional)"
+            )
+
+            self.payment_hint.setText(
+                "Enter the amount confirmed by the card "
+                "terminal or payment processor."
+            )
+
+        # Never carry an amount from one payment method
+        # into another.
+        self.amount_input.clear()
+
+        self.cash_tendered = None
+        self.change_due = Decimal("0.00")
+
+        self._update_payment_state()
+
+    def _calculate_payment(self):
+        entered = self._parse_amount(
             self.amount_input.text()
         )
 
-        if parsed_applied is None or parsed_applied <= Decimal("0"):
+        if entered is None or entered <= 0:
+            return None, None, Decimal("0.00")
+
+        entered = self._money(entered)
+
+        if entered <= 0:
+            return None, None, Decimal("0.00")
+
+        if self.method_combo.currentText() == "CASH":
+            applied = min(
+                entered,
+                self.balance,
+            )
+
+            change = max(
+                entered - self.balance,
+                Decimal("0.00"),
+            )
+
+            return (
+                entered,
+                self._money(applied),
+                self._money(change),
+            )
+
+        if entered > self.balance:
+            return entered, None, Decimal("0.00")
+
+        return (
+            entered,
+            entered,
+            Decimal("0.00"),
+        )
+
+    def _update_payment_state(self, _value=None):
+        entered, applied, change = (
+            self._calculate_payment()
+        )
+
+        if applied is None:
+            self.pay_button.setText("Record Payment")
+
+        elif applied >= self.balance:
+            self.pay_button.setText(
+                "Pay & Complete Sale"
+            )
+
+        else:
+            self.pay_button.setText(
+                "Record Partial Payment"
+            )
+
+        if self.method_combo.currentText() == "CASH":
+            if entered is None or applied is None:
+                self.change_value_label.setText(
+                    format_currency(0)
+                )
+                self.change_value_label.setStyleSheet("")
+
+            else:
+                self.change_value_label.setText(
+                    format_currency(change)
+                )
+                self.change_value_label.setStyleSheet(
+                    "color: #15803D;"
+                )
+
+    def _validate_and_accept(self):
+        entered, applied, change = (
+            self._calculate_payment()
+        )
+
+        if entered is None or entered <= 0:
             Notification.warning(
                 self,
-                "Invalid Payment",
-                "Enter an amount greater than zero.",
+                "Payment Required",
+                "Enter the actual amount received or "
+                "confirmed before recording this payment.",
             )
             self.amount_input.setFocus()
             return
 
-        payment_amount = parsed_applied.quantize(Decimal("0.01"))
+        if applied is None:
+            if self.method_combo.currentText() == "CASH":
+                Notification.warning(
+                    self,
+                    "Invalid Cash Amount",
+                    "The cash amount entered is invalid.",
+                )
+            else:
+                Notification.warning(
+                    self,
+                    "Invalid Payment Amount",
+                    "The payment cannot exceed the "
+                    "outstanding balance.",
+                )
 
-        if payment_amount > self.balance + Decimal("0.009"):
+            self.amount_input.setFocus()
+            return
+
+        if applied <= 0:
             Notification.warning(
                 self,
                 "Invalid Payment",
-                "The payment cannot exceed the outstanding balance.",
+                "The payment must be greater than zero.",
             )
             self.amount_input.setFocus()
             return
@@ -598,35 +779,16 @@ class CheckoutDialog(QDialog):
         method = self.method_combo.currentText()
 
         if method == "CASH":
-            tendered = self._parse_amount(
-                self.tendered_input.text()
-            )
+            self.cash_tendered = entered
+            self.change_due = change
 
-            if tendered is not None:
-                if tendered < payment_amount - Decimal("0.009"):
-                    Notification.warning(
-                        self,
-                        "Insufficient Cash",
-                        "Cash tendered is less than the amount applied.",
-                    )
-                    self.tendered_input.setFocus()
-                    return
-
-                self.cash_tendered = tendered.quantize(
-                    Decimal("0.01")
-                )
-                self.change_due = max(
-                    Decimal("0.00"),
-                    self.cash_tendered - payment_amount,
-                ).quantize(Decimal("0.01"))
-
-            else:
-                self.cash_tendered = None
-                self.change_due = Decimal("0.00")
+        else:
+            self.cash_tendered = None
+            self.change_due = Decimal("0.00")
 
         self.payment_payload = {
             "method": method,
-            "amount": str(payment_amount),
+            "amount_received": str(entered),
             "reference": self.reference_input.text().strip(),
         }
 
@@ -1073,7 +1235,6 @@ class POSPage(QWidget):
             Qt.FocusPolicy.NoFocus
         )
 
-        # Animated product-result row highlighting.
         self.product_results.setMouseTracking(True)
         self.product_results.viewport().setMouseTracking(True)
         self.product_results.setSelectionBehavior(
@@ -2002,9 +2163,39 @@ class POSPage(QWidget):
         if self.processing_checkout:
             return
 
+        if self.balance <= 0:
+            self.finalize_sale()
+            return
+
         self.open_checkout_dialog()
 
     def open_checkout_dialog(self):
+        """
+        Record payments continuously until the outstanding balance
+        is fully settled.
+
+        Partial payments:
+        - Are saved immediately.
+        - Refresh the sale and its outstanding balance.
+        - Automatically reopen checkout.
+        - Do not generate receipts or success notifications.
+
+        Final payment:
+        - Completes the sale.
+        - Generates one final receipt.
+        """
+
+        if self.sale_id is None:
+            self._finish_checkout()
+            return
+
+        if self.processing_checkout:
+            return
+
+        if self.balance <= 0.009:
+            self.finalize_sale()
+            return
+
         dialog = CheckoutDialog(
             self.sale_reference,
             self.balance,
@@ -2015,11 +2206,17 @@ class POSPage(QWidget):
             dialog.exec() != QDialog.DialogCode.Accepted
             or not dialog.payment_payload
         ):
+            # Cancellation leaves the sale open with all
+            # previously recorded partial payments intact.
+            self._finish_checkout()
             return
 
         if dialog.payment_payload.get("method") == "CASH":
             self._last_cash_tendered = dialog.cash_tendered
             self._last_change_due = dialog.change_due
+        else:
+            self._last_cash_tendered = None
+            self._last_change_due = None
 
         sale_id = self.sale_id
 
@@ -2027,25 +2224,26 @@ class POSPage(QWidget):
         self.update_sale_controls()
 
         def on_payment_success(_data):
+
             def after_reload():
                 if self.balance <= 0.009:
                     self.finalize_sale()
-                else:
-                    self._finish_checkout()
+                    return
 
-                    Notification.success(
-                        self,
-                        (
-                            "Payment recorded successfully.\n\n"
-                            f"Remaining balance: "
-                            f"{format_currency(self.balance)}\n\n"
-                            "Click Complete Sale again to record "
-                            "the next payment."
-                        ),
-                        title="Payment Recorded",
-                    )
+                # The payment was partial.
+                # Release the checkout lock before reopening
+                # the dialog so the cashier can enter the next
+                # payment immediately.
+                self._finish_checkout()
 
-            self.load_sale(on_complete=after_reload)
+                QTimer.singleShot(
+                    150,
+                    self.open_checkout_dialog,
+                )
+
+            self.load_sale(
+                on_complete=after_reload
+            )
 
         def on_payment_error(err: APIError):
             handle_api_error(
@@ -2053,6 +2251,7 @@ class POSPage(QWidget):
                 "POS Error",
                 err,
             )
+
             self.load_sale(
                 on_complete=self._finish_checkout
             )
@@ -2074,6 +2273,10 @@ class POSPage(QWidget):
         if self.sale_id is None:
             self._finish_checkout()
             return
+
+        if self.processing_checkout is False:
+            self.processing_checkout = True
+            self.update_sale_controls()
 
         sale_id = self.sale_id
         completed_reference = self.sale_reference
